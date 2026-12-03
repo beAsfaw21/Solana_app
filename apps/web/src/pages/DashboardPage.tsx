@@ -1,0 +1,368 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, Search } from 'lucide-react';
+import { PYTH_FEED_LIST, type MarketCategory } from '@pulse/shared';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { MarketCard } from '@/components/markets/MarketCard';
+import { CreateMarketDialog } from '@/components/markets/CreateMarketDialog';
+import { usePulse } from '@/contexts/PulseContext';
+import { formatCountdown, formatCredits, formatPrice, shortenAddress } from '@/lib/utils';
+
+export function DashboardPage() {
+  const { markets, prices, stats, loading, error, wsState, serverNow, refreshAll } = usePulse();
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState<'ALL' | MarketCategory>('ALL');
+
+  const openMarkets = useMemo(
+    () => markets.filter((m) => m.status === 'OPEN'),
+    [markets],
+  );
+
+  const featuredMarket = useMemo(() => {
+    return (
+      openMarkets.find((m) => m.assetSymbol === 'SOL') ??
+      openMarkets[0] ??
+      markets[0] ??
+      null
+    );
+  }, [openMarkets, markets]);
+
+  const filteredTrending = useMemo(() => {
+    return markets
+      .filter((m) => m.status === 'OPEN' || m.status === 'LOCKED')
+      .filter((m) => (category === 'ALL' ? true : m.category === category))
+      .filter((m) =>
+        search.trim()
+          ? m.question.toLowerCase().includes(search.toLowerCase()) ||
+            m.assetSymbol.toLowerCase().includes(search.toLowerCase())
+          : true,
+      )
+      .slice(0, 6);
+  }, [markets, category, search]);
+
+  const recentlyResolved = useMemo(() => {
+    return markets
+      .filter((m) => m.status === 'RESOLVED' || m.status === 'REFUNDED')
+      .sort((a, b) => (b.resolvedAt ?? 0) - (a.resolvedAt ?? 0))
+      .slice(0, 5);
+  }, [markets]);
+
+  if (error) {
+    return (
+      <div className="mx-auto max-w-[1440px] px-4 py-12 sm:px-6 lg:px-8">
+        <Card className="p-8 text-center space-y-4">
+          <p className="text-sm text-[#FF5C70]">{error}</p>
+          <Button onClick={() => void refreshAll()}>Retry Connection</Button>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8 space-y-10">
+      {/* Hero + Featured Market Spotlight (Single Dominant Anchor) */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-7 flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#111827] p-6 sm:p-8">
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 text-xs text-[#8993A8]">
+              <span>Solana Devnet</span>
+              <span aria-hidden="true">·</span>
+              <span>Pyth Hermes v2 Oracle</span>
+              <span aria-hidden="true">·</span>
+              <span className={wsState === 'connected' ? 'text-[#20C997]' : 'text-[#FF5C70]'}>
+                {wsState === 'connected' ? 'Live Stream Connected' : 'Stream Reconnecting'}
+              </span>
+            </div>
+
+            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#F5F7FF] max-w-2xl">
+              Deterministic prediction markets with verifiable Solana settlement.
+            </h1>
+
+            <p className="text-sm sm:text-base text-[#8993A8] max-w-2xl leading-relaxed">
+              Analyze live Pyth price feeds, enter time-bound UP/DOWN or binary event rounds with simulated credits, and audit every lifecycle transition and resolution record.
+            </p>
+          </div>
+
+          {/* Live Pyth Spot Prices Strip */}
+          <div className="mt-8 grid grid-cols-2 sm:grid-cols-4 gap-3 pt-6 border-t border-white/[0.06]">
+            {PYTH_FEED_LIST.map((feed) => {
+              const tick = prices[feed.symbol];
+              return (
+                <div
+                  key={feed.symbol}
+                  className="rounded-lg bg-[#080B14] border border-white/[0.06] px-3.5 py-2.5"
+                >
+                  <div className="flex items-center justify-between text-xs text-[#8993A8]">
+                    <span className="font-medium text-[#F5F7FF]">{feed.pair}</span>
+                    {tick?.isStale && <span className="text-[#FF5C70]">Stale</span>}
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-semibold text-[#F5F7FF] tabular-nums">
+                    {tick ? formatPrice(tick.price, feed.symbol) : '—'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Featured Market Card */}
+        <div className="lg:col-span-5 flex">
+          {loading || !featuredMarket ? (
+            <Skeleton className="w-full min-h-[280px] rounded-xl" />
+          ) : (
+            <div className="w-full flex flex-col justify-between rounded-xl border border-[#8B7CFF]/35 bg-[#111827] p-6 sm:p-8">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#8B7CFF] font-medium">
+                    Featured · {featuredMarket.assetSymbol} · {featuredMarket.durationLabel}
+                  </span>
+                  <span className="font-mono text-[#F5F7FF] tabular-nums">
+                    {featuredMarket.status === 'OPEN'
+                      ? formatCountdown(featuredMarket.closesAt, serverNow)
+                      : featuredMarket.status}
+                  </span>
+                </div>
+
+                <h2 className="font-display text-xl font-semibold text-[#F5F7FF] leading-snug">
+                  {featuredMarket.question}
+                </h2>
+                <p className="text-sm text-[#8993A8] line-clamp-2">
+                  {featuredMarket.description}
+                </p>
+
+                <div className="grid grid-cols-2 gap-4 pt-3">
+                  <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
+                    <span className="text-xs text-[#8993A8] block">Opening Reference</span>
+                    <span className="font-mono text-base font-semibold text-[#F5F7FF] tabular-nums">
+                      {formatPrice(featuredMarket.openPrice, featuredMarket.assetSymbol)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
+                    <span className="text-xs text-[#8993A8] block">Live Pyth Spot</span>
+                    <span className="font-mono text-base font-semibold text-[#20C997] tabular-nums">
+                      {featuredMarket.assetSymbol !== 'EVENT' && prices[featuredMarket.assetSymbol]
+                        ? formatPrice(
+                            prices[featuredMarket.assetSymbol].price,
+                            featuredMarket.assetSymbol,
+                          )
+                        : 'Event'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 flex items-center justify-between gap-4 pt-4 border-t border-white/[0.06]">
+                <span className="font-mono text-xs text-[#8993A8] tabular-nums">
+                  Pool: {formatCredits(featuredMarket.upPoolTotal + featuredMarket.downPoolTotal)} Credits
+                </span>
+                <Button asChild>
+                  <Link to={`/markets/${featuredMarket.id}`}>
+                    Open Market
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Platform Activity KPI Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Total Pool Volume</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#F5F7FF] tabular-nums">
+            {stats ? `${formatCredits(stats.totalVolume)}` : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Simulated Credits</span>
+        </Card>
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Active Open Rounds</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#20C997] tabular-nums">
+            {stats ? stats.activeMarketsCount : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Live participation</span>
+        </Card>
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Resolved Markets</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#F5F7FF] tabular-nums">
+            {stats ? stats.resolvedMarketsCount : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Settled deterministically</span>
+        </Card>
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Total Participations</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#8B7CFF] tabular-nums">
+            {stats ? stats.totalParticipants : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Across all categories</span>
+        </Card>
+      </section>
+
+      {/* Trending Markets & Quick Filtering */}
+      <section className="space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-2xl font-semibold text-[#F5F7FF]">
+              Trending Prediction Markets
+            </h2>
+            <p className="text-sm text-[#8993A8]">
+              Filter active rounds by category or search underlying assets.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1 rounded-lg bg-[#182235] p-1 border border-white/[0.06]">
+              {(
+                [
+                  { id: 'ALL', label: 'All' },
+                  { id: 'CRYPTO_PRICE', label: 'Crypto Price' },
+                  { id: 'EVENT_BINARY', label: 'Events' },
+                  { id: 'MACRO', label: 'Macro' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setCategory(tab.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    category === tab.id
+                      ? 'bg-[#111827] text-[#F5F7FF]'
+                      : 'text-[#8993A8] hover:text-[#F5F7FF]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-56">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8993A8]" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search asset or round..."
+                className="pl-9 h-9 text-xs"
+              />
+            </div>
+
+            <CreateMarketDialog />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-60 rounded-xl" />
+            ))}
+          </div>
+        ) : filteredTrending.length === 0 ? (
+          <Card className="p-8 text-center space-y-3">
+            <p className="text-sm text-[#8993A8]">No active markets match your current filter.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setCategory('ALL');
+                setSearch('');
+              }}
+            >
+              Reset Filters
+            </Button>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredTrending.map((market) => (
+              <MarketCard
+                key={market.id}
+                market={market}
+                livePrice={market.assetSymbol !== 'EVENT' ? prices[market.assetSymbol] : undefined}
+                serverNow={serverNow}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Recently Resolved Ledger */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-xl font-semibold text-[#F5F7FF]">
+            Recently Resolved &amp; Settled Markets
+          </h2>
+          <Link to="/markets?status=RESOLVED" className="text-xs text-[#8B7CFF] hover:underline">
+            View all resolved
+          </Link>
+        </div>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium text-[#8993A8]">
+              Deterministic Settlement Audit
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-[#8993A8]">
+                    <th className="py-3 pr-4 font-medium">Market</th>
+                    <th className="py-3 px-4 font-medium">Asset</th>
+                    <th className="py-3 px-4 font-medium text-right">Reference</th>
+                    <th className="py-3 px-4 font-medium text-right">Settled Price</th>
+                    <th className="py-3 px-4 font-medium text-right">Pool Volume</th>
+                    <th className="py-3 px-4 font-medium">Outcome</th>
+                    <th className="py-3 pl-4 font-medium text-right">PDA / Reference</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {recentlyResolved.map((m) => (
+                    <tr key={m.id} className="hover:bg-white/[0.02]">
+                      <td className="py-3 pr-4">
+                        <Link
+                          to={`/markets/${m.id}`}
+                          className="font-medium text-[#F5F7FF] hover:text-[#8B7CFF]"
+                        >
+                          {m.question}
+                        </Link>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[#8993A8]">{m.assetSymbol}</td>
+                      <td className="py-3 px-4 font-mono text-right tabular-nums">
+                        {formatPrice(m.openPrice, m.assetSymbol)}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-right tabular-nums">
+                        {formatPrice(m.closePrice, m.assetSymbol)}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-right tabular-nums">
+                        {formatCredits(m.upPoolTotal + m.downPoolTotal)}
+                      </td>
+                      <td className="py-3 px-4 font-mono font-semibold">
+                        <span
+                          className={
+                            m.outcome === 'UP'
+                              ? 'text-[#20C997]'
+                              : m.outcome === 'DOWN'
+                                ? 'text-[#FF5C70]'
+                                : 'text-[#8993A8]'
+                          }
+                        >
+                          {m.outcome ?? m.status}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-4 font-mono text-right text-[#8993A8]">
+                        {shortenAddress(m.onChainMarketPda, 4)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+    </div>
+  );
+}

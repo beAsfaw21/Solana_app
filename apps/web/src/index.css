@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root,
+.dark {
+  --background: #080b14;
+  --foreground: #f5f7ff;
+  --card: #111827;
+  --card-foreground: #f5f7ff;
+  --popover: #111827;
+  --popover-foreground: #f5f7ff;
+  --primary: #8b7cff;
+  --primary-foreground: #080b14;
+  --secondary: #182235;
+  --secondary-foreground: #f5f7ff;
+  --muted: #182235;
+  --muted-foreground: #8993a8;
+  --accent: #182235;
+  --accent-foreground: #f5f7ff;
+  --destructive: #ff5c70;
+  --destructive-foreground: #f5f7ff;
+  --success: #20c997;
+  --border: rgba(245, 247, 255, 0.08);
+  --input: rgba(245, 247, 255, 0.12);
+  --ring: #8b7cff;
+  --radius: 0.5rem;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.005em;
+  }
+  h1, h2, h3, h4, .font-display {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    text-wrap: balance;
+  }
+  .font-mono, .tabular-nums {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Override default Wallet Adapter modal to harmonize with Pulse dark tokens */
+.wallet-adapter-modal-wrapper {
+  background: #111827 !important;
+  border: 1px solid rgba(245, 247, 255, 0.1) !important;
+  border-radius: 12px !important;
+  color: #f5f7ff !important;
+  font-family: "DM Sans", sans-serif !important;
+}
+.wallet-adapter-modal-title {
+  font-family: "Plus Jakarta Sans", sans-serif !important;
+  color: #f5f7ff !important;
+}
+.wallet-adapter-button {
+  font-family: "DM Sans", sans-serif !important;
+}

@@ -1,0 +1,5 @@
+{
+  "name": "Pulse",
+  "description": "Solana-based prediction-market platform with live Pyth oracle feeds, deterministic market engine, and Anchor smart contract architecture.",
+  "requestFramePermissions": []
+}
