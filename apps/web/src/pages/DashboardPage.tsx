@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Search } from 'lucide-react';
-import { PYTH_FEED_LIST, type MarketCategory } from '@pulse/shared';
+import { ArrowRight, Compass, Search, Wallet } from 'lucide-react';
+import {
+  calculateImpliedProbabilities,
+  PYTH_FEED_LIST,
+  type MarketCategory,
+} from '@pulse/shared';
+import { AssetIcon } from '@/components/ui/AssetIcon';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,12 +14,37 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { MarketCard } from '@/components/markets/MarketCard';
 import { CreateMarketDialog } from '@/components/markets/CreateMarketDialog';
 import { usePulse } from '@/contexts/PulseContext';
-import { formatCountdown, formatCredits, formatPrice, shortenAddress } from '@/lib/utils';
+import {
+  formatCountdown,
+  formatCredits,
+  formatPrice,
+  shortenAddress,
+} from '@/lib/utils';
 
 export function DashboardPage() {
-  const { markets, prices, stats, loading, error, wsState, serverNow, refreshAll } = usePulse();
+  const {
+    markets,
+    prices,
+    stats,
+    loading,
+    error,
+    wsState,
+    serverNow,
+    session,
+    profile,
+    positions,
+    setAuthModalOpen,
+    refreshAll,
+  } = usePulse();
+
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'ALL' | MarketCategory>('ALL');
+
+  const compact = Boolean(profile?.preferences.compactMode);
+  const activeUserPositions = useMemo(
+    () => positions.filter((p) => p.status === 'ACTIVE'),
+    [positions],
+  );
 
   const openMarkets = useMemo(
     () => markets.filter((m) => m.status === 'OPEN'),
@@ -61,64 +91,104 @@ export function DashboardPage() {
     );
   }
 
+  const featuredProbs = featuredMarket
+    ? calculateImpliedProbabilities(featuredMarket.upPoolTotal, featuredMarket.downPoolTotal)
+    : null;
+
   return (
-    <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8 space-y-10">
-      {/* Hero + Featured Market Spotlight (Single Dominant Anchor) */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#111827] p-6 sm:p-8">
-          <div className="space-y-4">
-            <div className="flex items-center gap-3 text-xs text-[#8993A8]">
-              <span>Solana Devnet</span>
-              <span aria-hidden="true">·</span>
-              <span>Pyth Hermes v2 Oracle</span>
-              <span aria-hidden="true">·</span>
-              <span className={wsState === 'connected' ? 'text-[#20C997]' : 'text-[#FF5C70]'}>
-                {wsState === 'connected' ? 'Live Stream Connected' : 'Stream Reconnecting'}
-              </span>
-            </div>
-
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#F5F7FF] max-w-2xl">
-              Deterministic prediction markets with verifiable Solana settlement.
-            </h1>
-
-            <p className="text-sm sm:text-base text-[#8993A8] max-w-2xl leading-relaxed">
-              Analyze live Pyth price feeds, enter time-bound UP/DOWN or binary event rounds with simulated credits, and audit every lifecycle transition and resolution record.
-            </p>
+    <div className="pulse-page-enter mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 space-y-8">
+      {/* Personalized Welcome Header & Quick Actions */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.06] pb-6">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs text-[#8993A8]">
+            <span>Solana Devnet</span>
+            <span aria-hidden="true">·</span>
+            <span>Simulated Credit Markets</span>
+            <span aria-hidden="true">·</span>
+            <span className={wsState === 'connected' ? 'text-[#20C997]' : 'text-[#FF5C70]'}>
+              {wsState === 'connected' ? 'WebSocket Connected' : 'Stream Reconnecting'}
+            </span>
           </div>
-
-          {/* Live Pyth Spot Prices Strip */}
-          <div className="mt-8 grid grid-cols-2 sm:grid-cols-4 gap-3 pt-6 border-t border-white/[0.06]">
-            {PYTH_FEED_LIST.map((feed) => {
-              const tick = prices[feed.symbol];
-              return (
-                <div
-                  key={feed.symbol}
-                  className="rounded-lg bg-[#080B14] border border-white/[0.06] px-3.5 py-2.5"
-                >
-                  <div className="flex items-center justify-between text-xs text-[#8993A8]">
-                    <span className="font-medium text-[#F5F7FF]">{feed.pair}</span>
-                    {tick?.isStale && <span className="text-[#FF5C70]">Stale</span>}
-                  </div>
-                  <div className="mt-1 font-mono text-sm font-semibold text-[#F5F7FF] tabular-nums">
-                    {tick ? formatPrice(tick.price, feed.symbol) : '—'}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#F5F7FF]">
+            {session
+              ? `Welcome back, ${shortenAddress(session.walletAddress, 4)}`
+              : 'Pulse Prediction Terminal'}
+          </h1>
+          <p className="text-sm text-[#8993A8]">
+            {session && profile
+              ? `${formatCredits(profile.simulatedBalance)} simulated credits available · ${activeUserPositions.length} active positions`
+              : 'Connect a Solana wallet or ephemeral Devnet signer to participate with simulated credits.'}
+          </p>
         </div>
 
-        {/* Featured Market Card */}
-        <div className="lg:col-span-5 flex">
-          {loading || !featuredMarket ? (
-            <Skeleton className="w-full min-h-[280px] rounded-xl" />
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {!session && (
+            <Button size="sm" onClick={() => setAuthModalOpen(true)}>
+              <Wallet className="h-4 w-4" />
+              Connect Wallet
+            </Button>
+          )}
+          <Button asChild variant="outline" size="sm">
+            <Link to="/discover">
+              <Compass className="h-4 w-4" />
+              Discover Feed
+            </Link>
+          </Button>
+          <CreateMarketDialog />
+        </div>
+      </section>
+
+      {/* Platform Telemetry Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Total Simulated Volume</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#F5F7FF] tabular-nums">
+            {stats ? `${formatCredits(stats.totalVolume)}` : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Credits across all pools</span>
+        </Card>
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Active Markets</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#20C997] tabular-nums">
+            {stats ? stats.activeMarketsCount : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Open &amp; settling rounds</span>
+        </Card>
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Resolved Markets</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#F5F7FF] tabular-nums">
+            {stats ? stats.resolvedMarketsCount : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Deterministic settlements</span>
+        </Card>
+        <Card className="p-5">
+          <span className="text-xs text-[#8993A8]">Total Participations</span>
+          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#8B7CFF] tabular-nums">
+            {stats ? stats.totalParticipants : '—'}
+          </div>
+          <span className="text-xs text-[#8993A8]">Protocol entries recorded</span>
+        </Card>
+      </section>
+
+      {/* Featured Market + Popular Crypto Assets */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Featured Market Spotlight */}
+        <div className="lg:col-span-7 flex">
+          {loading || !featuredMarket || !featuredProbs ? (
+            <Skeleton className="w-full min-h-[290px] rounded-xl" />
           ) : (
-            <div className="w-full flex flex-col justify-between rounded-xl border border-[#8B7CFF]/35 bg-[#111827] p-6 sm:p-8">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#8B7CFF] font-medium">
-                    Featured · {featuredMarket.assetSymbol} · {featuredMarket.durationLabel}
-                  </span>
+            <div className="w-full flex flex-col justify-between rounded-xl border border-[#8B7CFF]/35 bg-[#111827] p-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <AssetIcon asset={featuredMarket.assetSymbol} size="sm" />
+                    <span className="text-[#8B7CFF] font-semibold">
+                      Featured · {featuredMarket.assetSymbol} · {featuredMarket.durationLabel}
+                    </span>
+                    {featuredMarket.dataOrigin === 'SEEDED_DEMO' && (
+                      <span className="text-[#8993A8]">· Seeded Demo</span>
+                    )}
+                  </div>
                   <span className="font-mono text-[#F5F7FF] tabular-nums">
                     {featuredMarket.status === 'OPEN'
                       ? formatCountdown(featuredMarket.closesAt, serverNow)
@@ -126,22 +196,20 @@ export function DashboardPage() {
                   </span>
                 </div>
 
-                <h2 className="font-display text-xl font-semibold text-[#F5F7FF] leading-snug">
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F7FF] leading-snug">
                   {featuredMarket.question}
                 </h2>
-                <p className="text-sm text-[#8993A8] line-clamp-2">
-                  {featuredMarket.description}
-                </p>
+                <p className="text-sm text-[#8993A8]">{featuredMarket.description}</p>
 
-                <div className="grid grid-cols-2 gap-4 pt-3">
+                <div className="grid grid-cols-3 gap-3 pt-1">
                   <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                    <span className="text-xs text-[#8993A8] block">Opening Reference</span>
+                    <span className="text-xs text-[#8993A8] block">Reference</span>
                     <span className="font-mono text-base font-semibold text-[#F5F7FF] tabular-nums">
                       {formatPrice(featuredMarket.openPrice, featuredMarket.assetSymbol)}
                     </span>
                   </div>
                   <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                    <span className="text-xs text-[#8993A8] block">Live Pyth Spot</span>
+                    <span className="text-xs text-[#8993A8] block">Oracle Spot</span>
                     <span className="font-mono text-base font-semibold text-[#20C997] tabular-nums">
                       {featuredMarket.assetSymbol !== 'EVENT' && prices[featuredMarket.assetSymbol]
                         ? formatPrice(
@@ -151,16 +219,39 @@ export function DashboardPage() {
                         : 'Event'}
                     </span>
                   </div>
+                  <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
+                    <span className="text-xs text-[#8993A8] block">Pool Volume</span>
+                    <span className="font-mono text-base font-semibold text-[#F5F7FF] tabular-nums">
+                      {formatCredits(featuredProbs.totalPool)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs font-mono tabular-nums">
+                    <span className="text-[#20C997]">UP {featuredProbs.upProbability}%</span>
+                    <span className="text-[#FF5C70]">DOWN {featuredProbs.downProbability}%</span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#182235] flex">
+                    <div
+                      className="h-full bg-[#20C997]"
+                      style={{ width: `${featuredProbs.upProbability}%` }}
+                    />
+                    <div
+                      className="h-full bg-[#FF5C70]"
+                      style={{ width: `${featuredProbs.downProbability}%` }}
+                    />
+                  </div>
                 </div>
               </div>
 
               <div className="mt-6 flex items-center justify-between gap-4 pt-4 border-t border-white/[0.06]">
-                <span className="font-mono text-xs text-[#8993A8] tabular-nums">
-                  Pool: {formatCredits(featuredMarket.upPoolTotal + featuredMarket.downPoolTotal)} Credits
+                <span className="text-xs text-[#8993A8]">
+                  {featuredMarket.resolutionSource}
                 </span>
                 <Button asChild>
                   <Link to={`/markets/${featuredMarket.id}`}>
-                    Open Market
+                    Open Terminal
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </Button>
@@ -168,49 +259,74 @@ export function DashboardPage() {
             </div>
           )}
         </div>
+
+        {/* Popular Cryptocurrency Markets */}
+        <div className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#111827] p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#F5F7FF]">
+                Popular Crypto Markets
+              </h2>
+              <p className="text-xs text-[#8993A8]">
+                Pyth Network price feeds &amp; baseline status
+              </p>
+            </div>
+            <Link to="/markets" className="text-xs text-[#8B7CFF] hover:underline">
+              All feeds
+            </Link>
+          </div>
+
+          <div className="divide-y divide-white/[0.06]">
+            {PYTH_FEED_LIST.map((feed) => {
+              const tick = prices[feed.symbol];
+              const pct = tick?.changePct ?? 0;
+              return (
+                <Link
+                  key={feed.symbol}
+                  to={`/markets?asset=${feed.symbol}`}
+                  className="flex items-center justify-between py-3 px-2 -mx-2 rounded-lg hover:bg-white/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <AssetIcon asset={feed.symbol} size="md" />
+                    <div>
+                      <div className="text-sm font-semibold text-[#F5F7FF]">{feed.pair}</div>
+                      <div className="text-xs text-[#8993A8]">
+                        {tick?.source === 'PYTH_HERMES' && !tick.isStale
+                          ? 'Pyth Hermes Live'
+                          : 'Stale Demo Baseline'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-sm font-semibold text-[#F5F7FF]">
+                      {tick ? formatPrice(tick.price, feed.symbol) : '—'}
+                    </div>
+                    <div
+                      className={`text-xs ${
+                        pct >= 0 ? 'text-[#20C997]' : 'text-[#FF5C70]'
+                      }`}
+                    >
+                      {pct >= 0 ? '+' : ''}
+                      {pct.toFixed(2)}%
+                    </div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
       </section>
 
-      {/* Platform Activity KPI Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-5">
-          <span className="text-xs text-[#8993A8]">Total Pool Volume</span>
-          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#F5F7FF] tabular-nums">
-            {stats ? `${formatCredits(stats.totalVolume)}` : '—'}
-          </div>
-          <span className="text-xs text-[#8993A8]">Simulated Credits</span>
-        </Card>
-        <Card className="p-5">
-          <span className="text-xs text-[#8993A8]">Active Open Rounds</span>
-          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#20C997] tabular-nums">
-            {stats ? stats.activeMarketsCount : '—'}
-          </div>
-          <span className="text-xs text-[#8993A8]">Live participation</span>
-        </Card>
-        <Card className="p-5">
-          <span className="text-xs text-[#8993A8]">Resolved Markets</span>
-          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#F5F7FF] tabular-nums">
-            {stats ? stats.resolvedMarketsCount : '—'}
-          </div>
-          <span className="text-xs text-[#8993A8]">Settled deterministically</span>
-        </Card>
-        <Card className="p-5">
-          <span className="text-xs text-[#8993A8]">Total Participations</span>
-          <div className="mt-1.5 font-mono text-2xl font-semibold text-[#8B7CFF] tabular-nums">
-            {stats ? stats.totalParticipants : '—'}
-          </div>
-          <span className="text-xs text-[#8993A8]">Across all categories</span>
-        </Card>
-      </section>
-
-      {/* Trending Markets & Quick Filtering */}
+      {/* Trending Markets & Category Navigation */}
       <section className="space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <h2 className="font-display text-2xl font-semibold text-[#F5F7FF]">
+            <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#F5F7FF]">
               Trending Prediction Markets
             </h2>
             <p className="text-sm text-[#8993A8]">
-              Filter active rounds by category or search underlying assets.
+              Navigate by category or search active prediction rounds.
             </p>
           </div>
 
@@ -248,8 +364,6 @@ export function DashboardPage() {
                 className="pl-9 h-9 text-xs"
               />
             </div>
-
-            <CreateMarketDialog />
           </div>
         </div>
 
@@ -281,6 +395,7 @@ export function DashboardPage() {
                 market={market}
                 livePrice={market.assetSymbol !== 'EVENT' ? prices[market.assetSymbol] : undefined}
                 serverNow={serverNow}
+                compact={compact}
               />
             ))}
           </div>
@@ -291,7 +406,7 @@ export function DashboardPage() {
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-xl font-semibold text-[#F5F7FF]">
-            Recently Resolved &amp; Settled Markets
+            Recently Resolved Markets
           </h2>
           <Link to="/markets?status=RESOLVED" className="text-xs text-[#8B7CFF] hover:underline">
             View all resolved
@@ -315,7 +430,8 @@ export function DashboardPage() {
                     <th className="py-3 px-4 font-medium text-right">Settled Price</th>
                     <th className="py-3 px-4 font-medium text-right">Pool Volume</th>
                     <th className="py-3 px-4 font-medium">Outcome</th>
-                    <th className="py-3 pl-4 font-medium text-right">PDA / Reference</th>
+                    <th className="py-3 px-4 font-medium">Origin</th>
+                    <th className="py-3 pl-4 font-medium text-right">PDA</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
@@ -351,6 +467,9 @@ export function DashboardPage() {
                         >
                           {m.outcome ?? m.status}
                         </span>
+                      </td>
+                      <td className="py-3 px-4 text-[#8993A8]">
+                        {m.dataOrigin === 'SEEDED_DEMO' ? 'Seeded Demo' : 'Live Round'}
                       </td>
                       <td className="py-3 pl-4 font-mono text-right text-[#8993A8]">
                         {shortenAddress(m.onChainMarketPda, 4)}

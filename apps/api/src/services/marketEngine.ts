@@ -174,6 +174,7 @@ export class MarketEngine {
       resolvedMarketsCount,
       totalParticipants,
       serverTime: Date.now(),
+      oracleHealth: this.oracle.getOracleHealth(),
     };
   }
 
@@ -281,6 +282,8 @@ export class MarketEngine {
     let openPriceConfidence: number | null = null;
     let pythFeedId: string | null = null;
     let resolutionSource = 'Verified Protocol Oracle Committee';
+    let oracleVerified = false;
+    let dataOrigin: 'SEEDED_DEMO' | 'LIVE_PROTOCOL' = 'LIVE_PROTOCOL';
     const snapshots: Array<{ time: number; price: number; confidence: number }> = [];
 
     if (input.assetSymbol !== 'EVENT') {
@@ -294,13 +297,24 @@ export class MarketEngine {
         this.maxAgeSeconds,
         this.maxConfidenceBps,
       );
-      if (!validation.valid) {
-        throw new HttpError(503, `Cannot open market: ${validation.reason}`);
+      if (validation.valid) {
+        oracleVerified = true;
+        openPrice = spot.price;
+        openPriceConfidence = spot.confidence;
+        resolutionSource = `Pyth Network (${feedDef.pair})`;
+      } else {
+        // When external Pyth Hermes is unreachable in sandbox preview, fall back transparently to labeled demo baseline
+        if (spot.source === 'SEEDED_BASELINE') {
+          oracleVerified = false;
+          dataOrigin = 'SEEDED_DEMO';
+          openPrice = spot.price;
+          openPriceConfidence = spot.confidence;
+          resolutionSource = `Pyth Baseline Preview (${feedDef.pair} · Stale/Offline)`;
+        } else {
+          throw new HttpError(503, `Cannot open market: ${validation.reason}`);
+        }
       }
-      openPrice = spot.price;
-      openPriceConfidence = spot.confidence;
       pythFeedId = feedDef.feedId;
-      resolutionSource = `Pyth Network (${feedDef.pair})`;
       snapshots.push({
         time: spot.publishTime,
         price: spot.price,
@@ -308,6 +322,7 @@ export class MarketEngine {
       });
     } else {
       openPrice = 1;
+      oracleVerified = true;
     }
 
     const durationLabel =
@@ -346,6 +361,8 @@ export class MarketEngine {
       participantCount: 0,
       protocolFeeBps: 200,
       settled: false,
+      dataOrigin,
+      oracleVerified,
       resolutionSource,
       resolutionMethodology: input.resolutionMethodology,
       onChainMarketPda: deriveMarketPda(numericId),
@@ -781,6 +798,7 @@ export class MarketEngine {
       outcome: params.outcome,
       txSignature: params.txSignature,
       note: params.note,
+      dataOrigin: params.market.dataOrigin,
       timestamp: Date.now(),
     };
     this.store.activities.push(event);

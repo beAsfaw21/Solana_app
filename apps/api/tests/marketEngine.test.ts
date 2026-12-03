@@ -96,7 +96,18 @@ test('full Pulse backend lifecycle, auth, security guards, settlement, refunds, 
       }),
     });
     assert.equal(createRes.status, 201);
-    const { market: createdMarket } = (await createRes.json()) as { market: { id: string } };
+    const { market: createdMarket } = (await createRes.json()) as {
+      market: { id: string; dataOrigin: string; oracleVerified: boolean };
+    };
+    assert.equal(createdMarket.dataOrigin, 'LIVE_PROTOCOL');
+    assert.equal(createdMarket.oracleVerified, true);
+
+    const statsRes = await fetch(`${baseUrl}/api/stats`);
+    assert.equal(statsRes.status, 200);
+    const statsJson = (await statsRes.json()) as {
+      stats: { oracleHealth: { status: string } };
+    };
+    assert.equal(statsJson.stats.oracleHealth.status, 'LIVE');
 
     // 2. Participate UP & DOWN with idempotency check
     const idemKeyUp = 'test-idem-up-0001';

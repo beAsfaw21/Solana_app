@@ -1,4 +1,10 @@
-import { PYTH_FEED_LIST, getFeedByHexId, type AssetSymbol, type PricePoint } from '../../../../packages/shared/src/index.js';
+import {
+  PYTH_FEED_LIST,
+  getFeedByHexId,
+  type AssetSymbol,
+  type OracleHealth,
+  type PricePoint,
+} from '../../../../packages/shared/src/index.js';
 
 type CryptoAsset = Exclude<AssetSymbol, 'EVENT'>;
 
@@ -29,7 +35,9 @@ export class PythOracleService {
   private latestPrices = new Map<CryptoAsset, PricePoint>();
   private history = new Map<CryptoAsset, Array<{ time: number; price: number; confidence: number }>>();
   private pollTimer: NodeJS.Timeout | null = null;
-  private lastFetchSucceededAt = 0;
+  private lastFetchSucceededAt: number | null = null;
+  private lastAttemptAt: number | null = null;
+  private lastError: string | null = null;
   private listeners = new Set<(prices: Record<string, PricePoint>) => void>();
 
   constructor(
@@ -57,6 +65,8 @@ export class PythOracleService {
           confidence: Number((cursor * 0.0008).toFixed(feed.decimals + 1)),
         });
       }
+      const firstPrice = points[0]?.price ?? cursor;
+      const changePct = Number((((cursor - firstPrice) / firstPrice) * 100).toFixed(2));
       this.history.set(feed.symbol, points);
       this.latestPrices.set(feed.symbol, {
         assetSymbol: feed.symbol,
@@ -64,8 +74,9 @@ export class PythOracleService {
         confidence: Number((cursor * 0.0008).toFixed(feed.decimals + 1)),
         publishTime: nowSec - 60,
         receivedAt: Date.now(),
-        source: 'PYTH_HERMES',
-        isStale: true, // Marked stale until live Hermes fetch confirms fresh data
+        source: 'SEEDED_BASELINE',
+        isStale: true, // Explicitly marked stale until live Hermes confirms fresh price
+        changePct,
       });
     }
   }
@@ -92,9 +103,37 @@ export class PythOracleService {
     };
   }
 
+  public getOracleHealth(): OracleHealth {
+    const nowMs = Date.now();
+    if (!this.lastFetchSucceededAt) {
+      return {
+        status: 'UNAVAILABLE',
+        lastSuccessAt: null,
+        lastAttemptAt: this.lastAttemptAt,
+        lastError: this.lastError || 'Awaiting live Pyth Hermes feed',
+      };
+    }
+    const ageMs = nowMs - this.lastFetchSucceededAt;
+    if (ageMs > this.maxAgeSeconds * 1000) {
+      return {
+        status: 'STALE',
+        lastSuccessAt: this.lastFetchSucceededAt,
+        lastAttemptAt: this.lastAttemptAt,
+        lastError: this.lastError || 'Oracle update exceeded freshness window',
+      };
+    }
+    return {
+      status: 'LIVE',
+      lastSuccessAt: this.lastFetchSucceededAt,
+      lastAttemptAt: this.lastAttemptAt,
+      lastError: null,
+    };
+  }
+
   public async fetchLatestFromHermes(): Promise<void> {
     const query = PYTH_FEED_LIST.map((f) => `ids[]=${encodeURIComponent(f.feedId)}`).join('&');
     const url = `${this.hermesUrl}/v2/updates/price/latest?${query}&parsed=true`;
+    this.lastAttemptAt = Date.now();
 
     try {
       const controller = new AbortController();
@@ -106,7 +145,7 @@ export class PythOracleService {
       clearTimeout(timeout);
 
       if (!response.ok) {
-        throw new Error(`Hermes HTTP ${response.status}`);
+        throw new Error(`Pyth Hermes returned HTTP ${response.status}`);
       }
 
       const data = (await response.json()) as HermesResponse;
@@ -126,6 +165,20 @@ export class PythOracleService {
         const publishTime = item.price.publish_time;
         const isStale = nowSec - publishTime > this.maxAgeSeconds;
 
+        const series = this.history.get(feed.symbol) ?? [];
+        const last = series[series.length - 1];
+        if (!last || publishTime > last.time) {
+          series.push({ time: publishTime, price: parsedPrice, confidence: parsedConf });
+          if (series.length > 360) series.shift();
+          this.history.set(feed.symbol, series);
+        }
+
+        const firstPrice = series[0]?.price ?? parsedPrice;
+        const changePct =
+          firstPrice > 0
+            ? Number((((parsedPrice - firstPrice) / firstPrice) * 100).toFixed(2))
+            : 0;
+
         const point: PricePoint = {
           assetSymbol: feed.symbol,
           price: parsedPrice,
@@ -134,27 +187,24 @@ export class PythOracleService {
           receivedAt: nowMs,
           source: 'PYTH_HERMES',
           isStale,
+          changePct,
         };
 
         this.latestPrices.set(feed.symbol, point);
-
-        const series = this.history.get(feed.symbol) ?? [];
-        const last = series[series.length - 1];
-        if (!last || publishTime > last.time) {
-          series.push({ time: publishTime, price: parsedPrice, confidence: parsedConf });
-          if (series.length > 360) series.shift();
-          this.history.set(feed.symbol, series);
-        }
       }
 
       this.lastFetchSucceededAt = nowMs;
+      this.lastError = null;
       this.emitTick();
-    } catch {
-      // Mark existing feeds stale if Hermes has been unreachable past maxAgeSeconds
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : 'Pyth Hermes unreachable';
       const nowMs = Date.now();
       const nowSec = Math.floor(nowMs / 1000);
       for (const [symbol, current] of this.latestPrices.entries()) {
-        const stale = nowSec - current.publishTime > this.maxAgeSeconds || nowMs - this.lastFetchSucceededAt > this.maxAgeSeconds * 1000;
+        const stale =
+          nowSec - current.publishTime > this.maxAgeSeconds ||
+          !this.lastFetchSucceededAt ||
+          nowMs - this.lastFetchSucceededAt > this.maxAgeSeconds * 1000;
         if (current.isStale !== stale) {
           this.latestPrices.set(symbol, { ...current, isStale: stale });
         }
@@ -196,8 +246,12 @@ export class PythOracleService {
     return [...(this.history.get(asset) ?? [])];
   }
 
-  // Used by unit tests to inject deterministic fresh oracle ticks
-  public setPriceForTest(asset: CryptoAsset, price: number, confidence = 0.05, publishTime = Math.floor(Date.now() / 1000)): void {
+  public setPriceForTest(
+    asset: CryptoAsset,
+    price: number,
+    confidence = 0.05,
+    publishTime = Math.floor(Date.now() / 1000),
+  ): void {
     const point: PricePoint = {
       assetSymbol: asset,
       price,
@@ -206,8 +260,11 @@ export class PythOracleService {
       receivedAt: Date.now(),
       source: 'PYTH_HERMES',
       isStale: Math.floor(Date.now() / 1000) - publishTime > this.maxAgeSeconds,
+      changePct: 0,
     };
     this.latestPrices.set(asset, point);
+    this.lastFetchSucceededAt = Date.now();
+    this.lastError = null;
     const series = this.history.get(asset) ?? [];
     series.push({ time: publishTime, price, confidence });
     this.history.set(asset, series);

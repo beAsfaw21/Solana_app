@@ -46,6 +46,7 @@ interface PulseContextValue {
   requestFaucet: (amount?: number) => Promise<void>;
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   refreshDevnetBalance: (walletAddress?: string) => Promise<void>;
+  retryOracle: () => Promise<void>;
 }
 
 const PulseContext = createContext<PulseContextValue | null>(null);
@@ -283,6 +284,17 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
     toast.success('Preferences saved');
   }, []);
 
+  const retryOracle = useCallback(async () => {
+    const res = await pulseApi.retryOracle();
+    setPrices(res.prices);
+    setStats((prev) => (prev ? { ...prev, oracleHealth: res.oracleHealth } : prev));
+    if (res.oracleHealth.status === 'LIVE') {
+      toast.success('Live Pyth Hermes feed restored');
+    } else {
+      toast.error(res.oracleHealth.lastError || 'Pyth Hermes oracle unreachable in current environment');
+    }
+  }, []);
+
   const value: PulseContextValue = {
     markets,
     prices,
@@ -306,6 +318,7 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
     requestFaucet,
     updatePreferences,
     refreshDevnetBalance,
+    retryOracle,
   };
 
   return <PulseContext.Provider value={value}>{children}</PulseContext.Provider>;

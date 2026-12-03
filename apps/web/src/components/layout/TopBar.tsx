@@ -1,55 +1,95 @@
 import { useState } from 'react';
-import { NavLink } from 'react-router-dom';
-import { Menu, X } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
+import { Menu, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePulse } from '@/contexts/PulseContext';
-import { shortenAddress } from '@/lib/utils';
+import { formatCredits, shortenAddress } from '@/lib/utils';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', end: true },
-  { to: '/markets', label: 'Markets', end: false },
-  { to: '/portfolio', label: 'Portfolio', end: false },
-  { to: '/activity', label: 'Activity', end: false },
-  { to: '/profile', label: 'Profile', end: false },
-];
+function getBreadcrumbLabel(pathname: string): string {
+  if (pathname === '/') return 'Dashboard';
+  if (pathname.startsWith('/discover')) return 'Discover Markets';
+  if (pathname.startsWith('/markets/')) return 'Market Detail';
+  if (pathname.startsWith('/markets')) return 'Markets Screener';
+  if (pathname.startsWith('/portfolio')) return 'Portfolio';
+  if (pathname.startsWith('/activity')) return 'Protocol Activity';
+  if (pathname.startsWith('/profile')) return 'Trader Profile';
+  return 'Pulse';
+}
 
-export function TopBar() {
-  const { session, setAuthModalOpen } = usePulse();
-  const [mobileOpen, setMobileOpen] = useState(false);
+export function TopBar({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }) {
+  const { pathname } = useLocation();
+  const { session, profile, stats, wsState, setAuthModalOpen, retryOracle } = usePulse();
+  const [retrying, setRetrying] = useState(false);
+
+  const oracleHealth = stats?.oracleHealth;
+  const oracleLive = oracleHealth?.status === 'LIVE' && wsState === 'connected';
+
+  const handleRetryOracle = async () => {
+    setRetrying(true);
+    try {
+      await retryOracle();
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#080B14]/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-        {/* Zone 1: Single-element Brand Wordmark */}
-        <NavLink
-          to="/"
-          className="font-display text-lg font-bold tracking-tight text-[#F5F7FF] whitespace-nowrap shrink-0"
-        >
-          Pulse
-        </NavLink>
+    <header className="sticky top-0 z-30 h-16 border-b border-white/[0.08] bg-[#080B14]/90 backdrop-blur-md">
+      <div className="flex h-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        {/* Left Zone: Mobile toggle + Contextual Breadcrumb */}
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            aria-label="Open navigation menu"
+            onClick={onOpenMobileMenu}
+            className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/[0.08] text-[#8993A8] hover:text-[#F5F7FF]"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
 
-        {/* Zone 2: Clean single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                `whitespace-nowrap shrink-0 transition-colors duration-150 py-1 border-b-2 ${
-                  isActive
-                    ? 'text-[#F5F7FF] border-[#8B7CFF]'
-                    : 'text-[#8993A8] border-transparent hover:text-[#F5F7FF]'
-                }`
-              }
-            >
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
+          <div className="flex items-center gap-2 text-sm min-w-0 truncate">
+            <span className="text-[#8993A8] hidden sm:inline">Pulse</span>
+            <span className="text-[#8993A8] hidden sm:inline" aria-hidden="true">/</span>
+            <span className="font-display font-semibold text-[#F5F7FF] truncate">
+              {getBreadcrumbLabel(pathname)}
+            </span>
+          </div>
+        </div>
 
-        {/* Zone 3: Primary action button */}
+        {/* Right Zone: Honest Oracle Stream Indicator + Wallet Action */}
         <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleRetryOracle()}
+            title={
+              oracleLive
+                ? 'Live Pyth Hermes v2 & WebSocket connected'
+                : oracleHealth?.lastError || 'Pyth Hermes unreachable — using stale demo baseline'
+            }
+            className="hidden sm:inline-flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#111827] px-3 py-1.5 text-xs font-mono transition-colors hover:border-white/20 cursor-pointer whitespace-nowrap"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                oracleLive ? 'bg-[#20C997]' : 'bg-[#FF5C70]'
+              }`}
+              aria-hidden="true"
+            />
+            <span className={oracleLive ? 'text-[#20C997]' : 'text-[#FF5C70]'}>
+              {oracleLive ? 'Pyth Live' : 'Oracle Stale'}
+            </span>
+            {!oracleLive && (
+              <RefreshCw
+                className={`h-3 w-3 text-[#8993A8] ${retrying ? 'animate-spin' : ''}`}
+              />
+            )}
+          </button>
+
+          {session && profile && (
+            <span className="hidden md:inline-block font-mono text-xs text-[#8993A8] tabular-nums whitespace-nowrap">
+              {formatCredits(profile.simulatedBalance)} Cr
+            </span>
+          )}
+
           <Button
             variant={session ? 'secondary' : 'default'}
             size="sm"
@@ -58,39 +98,8 @@ export function TopBar() {
           >
             {session ? shortenAddress(session.walletAddress, 4) : 'Connect Wallet'}
           </Button>
-
-          <button
-            type="button"
-            aria-label="Toggle navigation menu"
-            onClick={() => setMobileOpen((prev) => !prev)}
-            className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/[0.08] text-[#8993A8] hover:text-[#F5F7FF]"
-          >
-            {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-          </button>
         </div>
       </div>
-
-      {mobileOpen && (
-        <nav className="md:hidden border-t border-white/[0.08] bg-[#080B14] px-4 py-3 flex flex-col gap-2">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              onClick={() => setMobileOpen(false)}
-              className={({ isActive }) =>
-                `rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap ${
-                  isActive
-                    ? 'bg-[#182235] text-[#F5F7FF]'
-                    : 'text-[#8993A8] hover:text-[#F5F7FF]'
-                }`
-              }
-            >
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-      )}
     </header>
   );
 }

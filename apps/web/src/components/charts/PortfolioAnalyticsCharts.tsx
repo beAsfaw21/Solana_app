@@ -4,6 +4,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -38,16 +39,39 @@ export function PortfolioAnalyticsCharts({ positions }: { positions: Position[] 
   }
   const assetBreakdown = Array.from(byAssetMap.values());
 
+  const outcomeCounts = [
+    {
+      label: 'Won',
+      count: positions.filter((p) => p.status === 'WON').length,
+      color: '#20C997',
+    },
+    {
+      label: 'Lost',
+      count: positions.filter((p) => p.status === 'LOST').length,
+      color: '#FF5C70',
+    },
+    {
+      label: 'Refunded',
+      count: positions.filter((p) => p.status === 'REFUNDED').length,
+      color: '#8993A8',
+    },
+    {
+      label: 'Active',
+      count: positions.filter((p) => p.status === 'ACTIVE').length,
+      color: '#8B7CFF',
+    },
+  ];
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <Card>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <Card className="lg:col-span-5">
         <CardHeader>
           <CardTitle>Cumulative Realized P&amp;L</CardTitle>
         </CardHeader>
         <CardContent>
           {pnlSeries.length === 0 ? (
-            <div className="h-[220px] flex items-center justify-center text-sm text-[#8993A8]">
-              Settle at least one market prediction to plot realized P&amp;L curve.
+            <div className="h-[220px] flex items-center justify-center text-center text-sm text-[#8993A8] px-4">
+              Settle at least one prediction round to plot your cumulative realized P&amp;L curve.
             </div>
           ) : (
             <div className="h-[220px] w-full">
@@ -86,14 +110,14 @@ export function PortfolioAnalyticsCharts({ positions }: { positions: Position[] 
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="lg:col-span-4">
         <CardHeader>
-          <CardTitle>Participation Volume by Asset</CardTitle>
+          <CardTitle>Volume by Asset</CardTitle>
         </CardHeader>
         <CardContent>
           {assetBreakdown.length === 0 ? (
-            <div className="h-[220px] flex items-center justify-center text-sm text-[#8993A8]">
-              No asset exposure yet. Participate in a market to track exposure.
+            <div className="h-[220px] flex items-center justify-center text-center text-sm text-[#8993A8] px-4">
+              No asset exposure recorded yet.
             </div>
           ) : (
             <div className="h-[220px] w-full">
@@ -113,6 +137,44 @@ export function PortfolioAnalyticsCharts({ positions }: { positions: Position[] 
                     formatter={(val) => [`${formatCredits(Number(val))} Credits`, 'Staked']}
                   />
                   <Bar dataKey="staked" fill="#20C997" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="lg:col-span-3">
+        <CardHeader>
+          <CardTitle>Prediction Outcomes</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {positions.length === 0 ? (
+            <div className="h-[220px] flex items-center justify-center text-center text-sm text-[#8993A8] px-4">
+              Participate in open rounds to populate outcome counts.
+            </div>
+          ) : (
+            <div className="h-[220px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={outcomeCounts} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                  <CartesianGrid stroke="rgba(245,247,255,0.06)" vertical={false} />
+                  <XAxis dataKey="label" stroke="#8993A8" fontSize={11} tickLine={false} />
+                  <YAxis allowDecimals={false} stroke="#8993A8" fontSize={11} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#111827',
+                      borderColor: 'rgba(245,247,255,0.12)',
+                      borderRadius: '8px',
+                      color: '#F5F7FF',
+                      fontSize: '12px',
+                    }}
+                    formatter={(val) => [`${Number(val)} Positions`, 'Count']}
+                  />
+                  <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                    {outcomeCounts.map((entry) => (
+                      <Cell key={entry.label} fill={entry.color} />
+                    ))}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>

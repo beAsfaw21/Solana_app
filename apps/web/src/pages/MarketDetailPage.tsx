@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ExternalLink, Info, Lock, RotateCcw } from 'lucide-react';
 import type { ActivityEvent, Market, Position } from '@pulse/shared';
+import { AssetIcon } from '@/components/ui/AssetIcon';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -49,7 +50,6 @@ export function MarketDetailPage() {
     void loadDetail();
   }, [loadDetail, session?.walletAddress]);
 
-  // Keep market synced with real-time WebSocket updates from PulseContext
   const liveMarket = markets.find((m) => m.id === id) ?? detailMarket;
 
   if (loading) {
@@ -69,9 +69,14 @@ export function MarketDetailPage() {
       <div className="mx-auto max-w-[1440px] px-4 py-12 sm:px-6 lg:px-8">
         <Card className="p-8 text-center space-y-4">
           <p className="text-sm text-[#FF5C70]">{error || 'Market not found'}</p>
-          <Button asChild variant="outline">
-            <Link to="/markets">Back to Markets</Link>
-          </Button>
+          <div className="flex items-center justify-center gap-3">
+            <Button variant="outline" onClick={() => void loadDetail()}>
+              Retry
+            </Button>
+            <Button asChild variant="secondary">
+              <Link to="/markets">Back to Markets</Link>
+            </Button>
+          </div>
         </Card>
       </div>
     );
@@ -80,9 +85,25 @@ export function MarketDetailPage() {
   const liveSpot =
     liveMarket.assetSymbol !== 'EVENT' ? prices[liveMarket.assetSymbol] ?? null : null;
 
+  const effectiveSpotPrice =
+    liveMarket.status === 'RESOLVED' && liveMarket.closePrice !== null
+      ? liveMarket.closePrice
+      : liveSpot?.price ?? null;
+
+  const priceDelta =
+    effectiveSpotPrice !== null && liveMarket.openPrice !== null && liveMarket.openPrice > 0
+      ? effectiveSpotPrice - liveMarket.openPrice
+      : null;
+
+  const priceDeltaPct =
+    priceDelta !== null && liveMarket.openPrice
+      ? (priceDelta / liveMarket.openPrice) * 100
+      : null;
+
   return (
-    <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8 space-y-6">
-      <div className="flex items-center justify-between gap-4">
+    <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 space-y-6 pulse-page-enter">
+      {/* Top Breadcrumb + Metadata */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <Link
           to="/markets"
           className="inline-flex items-center gap-1.5 text-sm text-[#8993A8] hover:text-[#F5F7FF]"
@@ -91,24 +112,89 @@ export function MarketDetailPage() {
           All Markets
         </Link>
 
-        <div className="flex items-center gap-3 text-xs text-[#8993A8]">
-          <span>{liveMarket.category}</span>
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[#8993A8]">
+          <span>{liveMarket.category.replace('_', ' ')}</span>
           <span aria-hidden="true">·</span>
           <span>{liveMarket.durationLabel}</span>
           <span aria-hidden="true">·</span>
-          <span className="font-mono text-[#F5F7FF]">{liveMarket.status}</span>
+          <span>
+            {liveMarket.dataOrigin === 'SEEDED_DEMO' ? 'Seeded Demo Market' : 'Live Protocol Round'}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono font-semibold text-[#F5F7FF]">{liveMarket.status}</span>
         </div>
       </div>
+
+      {/* Dedicated Non-Open Lifecycle Status / Settlement Banner */}
+      {liveMarket.status !== 'OPEN' && (
+        <div
+          className={`rounded-xl border px-4 py-3.5 flex flex-wrap items-center justify-between gap-4 text-xs ${
+            liveMarket.status === 'RESOLVED'
+              ? 'border-[#20C997]/30 bg-[#20C997]/5'
+              : liveMarket.status === 'REFUNDED' || liveMarket.status === 'CANCELLED'
+                ? 'border-white/[0.12] bg-[#111827]'
+                : 'border-[#8B7CFF]/35 bg-[#8B7CFF]/10'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {liveMarket.status === 'RESOLVED' ? (
+              <CheckCircle2 className="h-4 w-4 text-[#20C997] shrink-0" />
+            ) : liveMarket.status === 'REFUNDED' || liveMarket.status === 'CANCELLED' ? (
+              <RotateCcw className="h-4 w-4 text-[#8993A8] shrink-0" />
+            ) : liveMarket.status === 'LOCKED' || liveMarket.status === 'RESOLVING' ? (
+              <Lock className="h-4 w-4 text-[#8B7CFF] shrink-0" />
+            ) : (
+              <Info className="h-4 w-4 text-[#FF5C70] shrink-0" />
+            )}
+            <div className="space-y-0.5">
+              <div className="font-medium text-[#F5F7FF]">
+                {liveMarket.status === 'RESOLVED' &&
+                  `Market Resolved · Winning Outcome: ${liveMarket.outcome ?? 'Settled'}`}
+                {liveMarket.status === 'LOCKED' &&
+                  'Market Locked · Participation closed while awaiting final resolution window.'}
+                {liveMarket.status === 'RESOLVING' &&
+                  'Resolution In Progress · Waiting for final oracle settlement verification.'}
+                {(liveMarket.status === 'REFUNDED' || liveMarket.status === 'CANCELLED') &&
+                  'Market Cancelled & Refunded · 100% of participant credits returned.'}
+                {liveMarket.status === 'DISPUTED' &&
+                  'Market Under Review · Settlement paused pending dispute resolution.'}
+              </div>
+              {liveMarket.resolvedAt && (
+                <div className="text-[#8993A8] font-mono">
+                  Settled at {formatTimestamp(liveMarket.resolvedAt)}
+                  {liveMarket.closePrice !== null &&
+                    ` · Close Price ${formatPrice(liveMarket.closePrice, liveMarket.assetSymbol)}`}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {liveMarket.resolutionTxSignature && (
+            <a
+              href={devnetExplorerTxUrl(liveMarket.resolutionTxSignature)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-mono text-[#8B7CFF] hover:underline"
+            >
+              Verify Tx {shortenAddress(liveMarket.resolutionTxSignature, 6)}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Chart + Rules + Activity */}
         <div className="lg:col-span-8 space-y-6">
           <Card className="p-6 space-y-5">
-            <div className="space-y-2">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F5F7FF]">
-                {liveMarket.question}
-              </h1>
-              <p className="text-sm text-[#8993A8]">{liveMarket.description}</p>
+            <div className="flex items-start gap-3.5">
+              <AssetIcon asset={liveMarket.assetSymbol} size="lg" />
+              <div className="space-y-1.5 min-w-0">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F5F7FF] leading-tight">
+                  {liveMarket.question}
+                </h1>
+                <p className="text-sm text-[#8993A8]">{liveMarket.description}</p>
+              </div>
             </div>
 
             {/* Key Market Telemetry Bar */}
@@ -124,32 +210,48 @@ export function MarketDetailPage() {
 
               <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
                 <span className="text-xs text-[#8993A8] block">
-                  {liveMarket.status === 'RESOLVED' ? 'Settled Price' : 'Current Spot'}
+                  {liveMarket.status === 'RESOLVED' ? 'Settled Price' : 'Oracle Spot'}
                 </span>
-                <span className="font-mono text-base font-semibold text-[#20C997] tabular-nums">
-                  {liveMarket.status === 'RESOLVED' && liveMarket.closePrice !== null
-                    ? formatPrice(liveMarket.closePrice, liveMarket.assetSymbol)
-                    : liveSpot
-                      ? formatPrice(liveSpot.price, liveMarket.assetSymbol)
+                <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
+                  <span
+                    className={`text-base font-semibold ${
+                      priceDelta !== null && priceDelta < 0 ? 'text-[#FF5C70]' : 'text-[#20C997]'
+                    }`}
+                  >
+                    {effectiveSpotPrice !== null
+                      ? formatPrice(effectiveSpotPrice, liveMarket.assetSymbol)
                       : 'Consensus'}
-                </span>
+                  </span>
+                  {priceDeltaPct !== null && (
+                    <span
+                      className={`text-[11px] ${
+                        priceDeltaPct >= 0 ? 'text-[#20C997]' : 'text-[#FF5C70]'
+                      }`}
+                    >
+                      {priceDeltaPct >= 0 ? '+' : ''}
+                      {priceDeltaPct.toFixed(2)}%
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                <span className="text-xs text-[#8993A8] block">Countdown</span>
+                <span className="text-xs text-[#8993A8] block">
+                  {liveMarket.status === 'OPEN' ? 'Closes In' : 'Outcome'}
+                </span>
                 <span className="font-mono text-base font-semibold text-[#F5F7FF] tabular-nums">
                   {liveMarket.status === 'OPEN'
                     ? formatCountdown(liveMarket.closesAt, serverNow)
                     : liveMarket.outcome
-                      ? `Settled: ${liveMarket.outcome}`
+                      ? liveMarket.outcome
                       : liveMarket.status}
                 </span>
               </div>
 
               <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                <span className="text-xs text-[#8993A8] block">Total Pool</span>
+                <span className="text-xs text-[#8993A8] block">Total Pool Volume</span>
                 <span className="font-mono text-base font-semibold text-[#8B7CFF] tabular-nums">
-                  {formatCredits(liveMarket.upPoolTotal + liveMarket.downPoolTotal)}
+                  {formatCredits(liveMarket.upPoolTotal + liveMarket.downPoolTotal)} Cr
                 </span>
               </div>
             </div>

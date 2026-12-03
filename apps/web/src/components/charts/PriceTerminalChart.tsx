@@ -1,8 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
-import { AreaSeries, ColorType, createChart, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AreaSeries,
+  ColorType,
+  createChart,
+  createSeriesMarkers,
+  type IChartApi,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from 'lightweight-charts';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type { Market, PricePoint } from '@pulse/shared';
+import { usePulse } from '@/contexts/PulseContext';
 import { pulseApi } from '@/lib/api';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, formatTimestamp } from '@/lib/utils';
+
+type ChartRange = '5m' | '15m' | '1h' | 'ALL';
+
+const RANGES: Array<{ value: ChartRange; label: string; windowSec: number | null }> = [
+  { value: '5m', label: '5m', windowSec: 300 },
+  { value: '15m', label: '15m', windowSec: 900 },
+  { value: '1h', label: '1h', windowSec: 3600 },
+  { value: 'ALL', label: 'All', windowSec: null },
+];
 
 interface PriceTerminalChartProps {
   market: Market;
@@ -10,25 +32,96 @@ interface PriceTerminalChartProps {
   wsConnected: boolean;
 }
 
+interface RawPoint {
+  time: number; // Unix seconds
+  price: number;
+}
+
+function findNearestTime(sortedTimes: number[], targetSec: number): number | null {
+  if (sortedTimes.length === 0) return null;
+  const first = sortedTimes[0];
+  const last = sortedTimes[sortedTimes.length - 1];
+  if (targetSec < first - 3600 || targetSec > last + 3600) {
+    return null;
+  }
+  let best = first;
+  let bestDiff = Math.abs(targetSec - first);
+  for (const t of sortedTimes) {
+    const diff = Math.abs(targetSec - t);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = t;
+    }
+  }
+  return best;
+}
+
 export function PriceTerminalChart({ market, livePrice, wsConnected }: PriceTerminalChartProps) {
+  const { retryOracle } = usePulse();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Area'> | null>(null);
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+
+  const [range, setRange] = useState<ChartRange>('ALL');
+  const [rawPoints, setRawPoints] = useState<RawPoint[]>([]);
   const [historyLoading, setHistoryLoading] = useState(market.assetSymbol !== 'EVENT');
   const [chartError, setChartError] = useState<string | null>(null);
+  const [retryingOracle, setRetryingOracle] = useState(false);
+  const [hoverPoint, setHoverPoint] = useState<{ price: number; timeSec: number } | null>(null);
 
   const isAboveRef =
     livePrice && market.openPrice !== null
       ? livePrice.price >= market.openPrice
-      : true;
+      : market.closePrice !== null && market.openPrice !== null
+        ? market.closePrice >= market.openPrice
+        : true;
   const lineColor = isAboveRef ? '#20C997' : '#FF5C70';
 
-  useEffect(() => {
+  const loadHistory = useCallback(async () => {
     if (market.assetSymbol === 'EVENT') {
       setHistoryLoading(false);
       return;
     }
+    setHistoryLoading(true);
+    setChartError(null);
+    try {
+      const res = await pulseApi.getPriceHistory(market.assetSymbol);
+      const combined = new Map<number, number>();
+      for (const p of res.history) {
+        combined.set(p.time, p.price);
+      }
+      for (const p of market.priceSnapshots) {
+        combined.set(p.time, p.price);
+      }
+      const sorted = Array.from(combined.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([time, price]) => ({ time, price }));
+      setRawPoints(sorted);
+    } catch (err) {
+      setChartError(err instanceof Error ? err.message : 'Unable to load chart history');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [market.assetSymbol, market.priceSnapshots]);
 
+  useEffect(() => {
+    void loadHistory();
+  }, [market.id, loadHistory]);
+
+  const visiblePoints = useMemo(() => {
+    if (rawPoints.length === 0) return [];
+    const cfg = RANGES.find((r) => r.value === range);
+    if (!cfg || cfg.windowSec === null) return rawPoints;
+    const latestSec = rawPoints[rawPoints.length - 1].time;
+    const cutoff = latestSec - cfg.windowSec;
+    const sliced = rawPoints.filter((p) => p.time >= cutoff);
+    return sliced.length >= 2 ? sliced : rawPoints.slice(-Math.min(rawPoints.length, 30));
+  }, [rawPoints, range]);
+
+  // Create chart instance once per market/openPrice
+  useEffect(() => {
+    if (market.assetSymbol === 'EVENT') return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -54,8 +147,8 @@ export function PriceTerminalChart({ market, livePrice, wsConnected }: PriceTerm
         secondsVisible: true,
       },
       crosshair: {
-        vertLine: { color: 'rgba(139, 124, 255, 0.4)' },
-        horzLine: { color: 'rgba(139, 124, 255, 0.4)' },
+        vertLine: { color: 'rgba(139, 124, 255, 0.45)' },
+        horzLine: { color: 'rgba(139, 124, 255, 0.45)' },
       },
     });
 
@@ -82,43 +175,24 @@ export function PriceTerminalChart({ market, livePrice, wsConnected }: PriceTerm
       });
     }
 
+    const markersPlugin = createSeriesMarkers(areaSeries, []);
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time || !param.seriesData) {
+        setHoverPoint(null);
+        return;
+      }
+      const data = param.seriesData.get(areaSeries);
+      if (data && 'value' in data && typeof data.value === 'number' && typeof param.time === 'number') {
+        setHoverPoint({ price: data.value, timeSec: param.time });
+      } else {
+        setHoverPoint(null);
+      }
+    });
+
     chartRef.current = chart;
     seriesRef.current = areaSeries;
-
-    let cancelled = false;
-    setHistoryLoading(true);
-    setChartError(null);
-
-    pulseApi
-      .getPriceHistory(market.assetSymbol)
-      .then((res) => {
-        if (cancelled) return;
-        const combined = new Map<number, number>();
-        for (const p of res.history) {
-          combined.set(p.time, p.price);
-        }
-        for (const p of market.priceSnapshots) {
-          combined.set(p.time, p.price);
-        }
-        const sorted = Array.from(combined.entries())
-          .sort((a, b) => a[0] - b[0])
-          .map(([time, value]) => ({
-            time: time as UTCTimestamp,
-            value,
-          }));
-        if (sorted.length > 0) {
-          areaSeries.setData(sorted);
-          chart.timeScale().fitContent();
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setChartError(err instanceof Error ? err.message : 'Unable to load chart history');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setHistoryLoading(false);
-      });
+    markersPluginRef.current = markersPlugin;
 
     const handleResize = () => {
       if (containerRef.current && chartRef.current) {
@@ -129,13 +203,58 @@ export function PriceTerminalChart({ market, livePrice, wsConnected }: PriceTerm
     resizeObserver.observe(container);
 
     return () => {
-      cancelled = true;
       resizeObserver.disconnect();
+      markersPlugin.detach();
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      markersPluginRef.current = null;
     };
   }, [market.id, market.assetSymbol, market.openPrice]);
+
+  // Apply filtered data + opening/closing markers whenever visiblePoints or range changes
+  useEffect(() => {
+    if (!seriesRef.current || !chartRef.current || market.assetSymbol === 'EVENT') return;
+    if (visiblePoints.length === 0) return;
+
+    const seriesData = visiblePoints.map((p) => ({
+      time: p.time as UTCTimestamp,
+      value: p.price,
+    }));
+    seriesRef.current.setData(seriesData);
+
+    // Build Opening & Closing/Resolved markers snapped to chart timestamps
+    const times = visiblePoints.map((p) => p.time);
+    const markers: SeriesMarker<Time>[] = [];
+    const openSec = Math.floor(market.openedAt / 1000);
+    const closeSec = Math.floor((market.resolvedAt ?? market.closesAt) / 1000);
+
+    const openSnap = findNearestTime(times, openSec);
+    if (openSnap !== null) {
+      markers.push({
+        time: openSnap as UTCTimestamp,
+        position: 'belowBar',
+        color: '#8B7CFF',
+        shape: 'arrowUp',
+        text: 'Open',
+      });
+    }
+
+    const closeSnap = findNearestTime(times, closeSec);
+    if (closeSnap !== null && closeSnap !== openSnap) {
+      markers.push({
+        time: closeSnap as UTCTimestamp,
+        position: 'aboveBar',
+        color: market.status === 'RESOLVED' ? '#20C997' : '#8993A8',
+        shape: 'arrowDown',
+        text: market.status === 'RESOLVED' ? 'Settled' : 'Close',
+      });
+    }
+
+    markers.sort((a, b) => Number(a.time) - Number(b.time));
+    markersPluginRef.current?.setMarkers(markers);
+    chartRef.current.timeScale().fitContent();
+  }, [visiblePoints, market.openedAt, market.closesAt, market.resolvedAt, market.status, market.assetSymbol]);
 
   // Append live Pyth tick updates without rebuilding chart
   useEffect(() => {
@@ -186,52 +305,135 @@ export function PriceTerminalChart({ market, livePrice, wsConnected }: PriceTerm
   }
 
   const isStale = Boolean(livePrice?.isStale) || !wsConnected;
+  const activeDisplayPrice = hoverPoint?.price ?? livePrice?.price ?? market.closePrice ?? market.openPrice;
+  const activeDeltaPct =
+    activeDisplayPrice !== null && market.openPrice !== null && market.openPrice > 0
+      ? ((activeDisplayPrice - market.openPrice) / market.openPrice) * 100
+      : null;
+
+  const handleRetryOracle = async () => {
+    setRetryingOracle(true);
+    try {
+      await retryOracle();
+      await loadHistory();
+    } finally {
+      setRetryingOracle(false);
+    }
+  };
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
-        <div className="flex items-center gap-3 text-[#8993A8]">
-          <span>{market.resolutionSource}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">
-            Ref: {formatPrice(market.openPrice, market.assetSymbol)}
-          </span>
-          {livePrice && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">
-                Conf: ±${livePrice.confidence.toFixed(market.assetSymbol === 'JUP' ? 4 : 2)}
+      {/* Top Bar: Crosshair Readout + Time Range Selector + Feed Status */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          {activeDisplayPrice !== null && (
+            <div className="flex items-center gap-2 font-mono tabular-nums">
+              <span className="text-sm font-semibold text-[#F5F7FF]">
+                {formatPrice(activeDisplayPrice, market.assetSymbol)}
               </span>
-            </>
+              {activeDeltaPct !== null && (
+                <span className={activeDeltaPct >= 0 ? 'text-[#20C997]' : 'text-[#FF5C70]'}>
+                  {activeDeltaPct >= 0 ? '+' : ''}
+                  {activeDeltaPct.toFixed(2)}% vs Ref
+                </span>
+              )}
+            </div>
           )}
+          <span className="text-[#8993A8] font-mono tabular-nums">
+            {hoverPoint
+              ? formatTimestamp(hoverPoint.timeSec * 1000)
+              : livePrice
+                ? `Updated ${formatTimestamp(livePrice.publishTime * 1000)}`
+                : market.resolutionSource}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 font-mono">
-          {isStale ? (
-            <span className="text-[#FF5C70]">
-              Stale Feed ({wsConnected ? 'Oracle delayed >30s' : 'Reconnecting WebSocket'})
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-[#20C997]">
-              <span className="h-2 w-2 rounded-full bg-[#20C997]" aria-hidden="true" />
-              Live Pyth Feed
-            </span>
-          )}
+        <div className="flex items-center gap-3">
+          <div
+            className="inline-flex items-center gap-1 rounded-lg bg-[#182235] p-0.5 border border-white/[0.06]"
+            role="group"
+            aria-label="Chart time range"
+          >
+            {RANGES.map((r) => (
+              <button
+                key={r.value}
+                type="button"
+                onClick={() => setRange(r.value)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-mono font-medium cursor-pointer transition-colors ${
+                  range === r.value
+                    ? 'bg-[#111827] text-[#F5F7FF]'
+                    : 'text-[#8993A8] hover:text-[#F5F7FF]'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="font-mono">
+            {isStale ? (
+              <span className="text-[#FF5C70]">
+                {wsConnected ? 'Stale Baseline' : 'WS Reconnecting'}
+              </span>
+            ) : (
+              <span className="text-[#20C997]">Pyth Live</span>
+            )}
+          </div>
         </div>
       </div>
 
+      {/* Explicit Stale / Unavailable Recovery Banner */}
+      {isStale && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#FF5C70]/25 bg-[#FF5C70]/5 px-3.5 py-2 text-xs">
+          <div className="flex items-center gap-2 text-[#F5F7FF]">
+            <AlertTriangle className="h-3.5 w-3.5 text-[#FF5C70] shrink-0" />
+            <span>
+              Pyth Hermes v2 live stream is currently unavailable or delayed (&gt;30s). Displaying seeded baseline ticks; live settlement enforces fresh oracle checks.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={retryingOracle}
+            onClick={() => void handleRetryOracle()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#111827] px-2.5 py-1 font-mono text-[11px] text-[#F5F7FF] hover:border-white/25 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3 w-3 ${retryingOracle ? 'animate-spin' : ''}`} />
+            Retry Oracle
+          </button>
+        </div>
+      )}
+
+      {/* Chart Canvas */}
       <div className="relative overflow-hidden rounded-xl border border-white/[0.08] bg-[#080B14]">
         <div ref={containerRef} className="w-full h-[360px]" />
         {historyLoading && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#080B14]/80 text-xs text-[#8993A8]">
+          <div className="absolute inset-0 flex items-center justify-center bg-[#080B14]/85 text-xs text-[#8993A8]">
             Loading Pyth price history...
           </div>
         )}
         {chartError && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#080B14]/90 text-xs text-[#FF5C70]">
-            {chartError}
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#080B14]/95 p-4 text-center">
+            <p className="text-xs text-[#FF5C70]">{chartError}</p>
+            <button
+              type="button"
+              onClick={() => void loadHistory()}
+              className="rounded-md border border-white/[0.1] bg-[#111827] px-3 py-1.5 text-xs text-[#F5F7FF] hover:border-white/25 cursor-pointer"
+            >
+              Reload Chart Data
+            </button>
           </div>
         )}
+      </div>
+
+      {/* Bottom Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8993A8] font-mono tabular-nums">
+        <span>
+          Source: {market.resolutionSource}
+          {livePrice ? ` · Conf ±$${livePrice.confidence.toFixed(market.assetSymbol === 'JUP' ? 4 : 2)}` : ''}
+        </span>
+        <span>
+          Dashed Purple: Reference · Arrows: Open / Close Markers
+        </span>
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import type {
   ActivityEvent,
   AssetSymbol,
   Market,
+  OracleHealth,
   PlatformStats,
   Position,
   PredictionSide,
@@ -45,6 +46,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const pulseApi = {
   getStats: () =>
     request<{ stats: PlatformStats; prices: Record<string, PricePoint> }>('/api/stats'),
+
+  retryOracle: () =>
+    request<{ oracleHealth: OracleHealth; prices: Record<string, PricePoint> }>('/api/oracle/retry', {
+      method: 'POST',
+    }),
 
   getMarkets: (params?: Record<string, string>) => {
     const qs = params ? new URLSearchParams(params).toString() : '';

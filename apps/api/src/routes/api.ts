@@ -93,6 +93,14 @@ export function createApiRouter(
     });
   });
 
+  router.post('/oracle/retry', async (_req: Request, res: Response) => {
+    await oracle.fetchLatestFromHermes();
+    res.json({
+      oracleHealth: oracle.getOracleHealth(),
+      prices: oracle.getLatestSnapshot(),
+    });
+  });
+
   router.get('/prices/:asset/history', (req: Request, res: Response) => {
     const asset = String(req.params.asset || '').toUpperCase();
     if (!(asset in PYTH_FEEDS)) {

@@ -37,8 +37,18 @@ export interface PricePoint {
   confidence: number;
   publishTime: number; // Unix seconds
   receivedAt: number; // Unix ms
-  source: 'PYTH_HERMES';
+  source: 'PYTH_HERMES' | 'SEEDED_BASELINE';
   isStale: boolean;
+  changePct?: number;
+}
+
+export type DataOrigin = 'SEEDED_DEMO' | 'LIVE_PROTOCOL';
+
+export interface OracleHealth {
+  status: 'LIVE' | 'STALE' | 'UNAVAILABLE';
+  lastSuccessAt: number | null;
+  lastAttemptAt: number | null;
+  lastError: string | null;
 }
 
 export interface Market {
@@ -68,6 +78,8 @@ export interface Market {
   participantCount: number;
   protocolFeeBps: number;
   settled: boolean;
+  dataOrigin: DataOrigin;
+  oracleVerified: boolean;
   resolutionSource: string;
   resolutionMethodology: string;
   onChainMarketPda: string;
@@ -128,6 +140,7 @@ export interface ActivityEvent {
   outcome: ResolutionOutcome | null;
   txSignature: string | null;
   note: string;
+  dataOrigin: DataOrigin;
   timestamp: number; // Unix ms
 }
 
@@ -137,6 +150,7 @@ export interface PlatformStats {
   resolvedMarketsCount: number;
   totalParticipants: number;
   serverTime: number;
+  oracleHealth: OracleHealth;
 }
 
 export type WSServerEvent =
