@@ -1,1 +1,10 @@
 
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://pulse-2cyk.onrender.com/api/:path*"
+    }
+  ]
+}
+
