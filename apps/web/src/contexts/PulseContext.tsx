@@ -6,10 +6,16 @@ import nacl from 'tweetnacl';
 import { toast } from 'sonner';
 import type {
   ActivityEvent,
+  AssetSymbol,
+  ExchangeDataSource,
+  ExchangeTicker24h,
+  ExchangeWSHealth,
   Market,
+  OHLCVCandle,
   PlatformStats,
   Position,
   PricePoint,
+  Timeframe,
   UserPreferences,
   UserProfile,
   WSServerEvent,
@@ -23,10 +29,20 @@ export interface AuthSessionState {
   signerType: 'WALLET_ADAPTER' | 'DEVNET_EPHEMERAL';
 }
 
+export interface ExchangeKlineUpdate {
+  assetSymbol: Exclude<AssetSymbol, 'EVENT'>;
+  timeframe: Timeframe;
+  candle: OHLCVCandle;
+  ticker24h: ExchangeTicker24h | null;
+  source: ExchangeDataSource;
+  serverTime: number;
+}
+
 interface PulseContextValue {
   markets: Market[];
   prices: Record<string, PricePoint>;
   stats: PlatformStats | null;
+  exchangeHealth: ExchangeWSHealth | null;
   activities: ActivityEvent[];
   loading: boolean;
   error: string | null;
@@ -47,6 +63,13 @@ interface PulseContextValue {
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   refreshDevnetBalance: (walletAddress?: string) => Promise<void>;
   retryOracle: () => Promise<void>;
+  subscribeKlineUpdates: (
+    listener: (update: ExchangeKlineUpdate) => void,
+  ) => () => void;
+  requestKlineStream: (
+    assetSymbol: Exclude<AssetSymbol, 'EVENT'>,
+    timeframe: Timeframe,
+  ) => void;
 }
 
 const PulseContext = createContext<PulseContextValue | null>(null);
@@ -61,6 +84,7 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
   const [markets, setMarkets] = useState<Market[]>([]);
   const [prices, setPrices] = useState<Record<string, PricePoint>>({});
   const [stats, setStats] = useState<PlatformStats | null>(null);
+  const [exchangeHealth, setExchangeHealth] = useState<ExchangeWSHealth | null>(null);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +101,9 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
 
   const sessionWalletRef = useRef<string | null>(null);
   sessionWalletRef.current = session?.walletAddress ?? null;
+
+  const wsClientRef = useRef<PulseWSClient | null>(null);
+  const klineListenersRef = useRef<Set<(update: ExchangeKlineUpdate) => void>>(new Set());
 
   const refreshDevnetBalance = useCallback(
     async (addr?: string) => {
@@ -106,6 +133,9 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
       setMarkets(marketsRes.markets);
       setStats(statsRes.stats);
       setPrices(statsRes.prices);
+      if (statsRes.exchangeWs !== undefined) {
+        setExchangeHealth(statsRes.exchangeWs ?? null);
+      }
       setActivities(activityRes.activity);
       setClockOffsetMs(marketsRes.serverTime - Date.now());
 
@@ -137,10 +167,21 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
           setClockOffsetMs(event.payload.serverTime - Date.now());
           setPrices(event.payload.prices);
           setStats(event.payload.stats);
+          if (event.payload.exchangeHealth) {
+            setExchangeHealth(event.payload.exchangeHealth);
+          }
           break;
         case 'prices:tick':
           setClockOffsetMs(event.payload.serverTime - Date.now());
           setPrices(event.payload.prices);
+          break;
+        case 'exchange:kline':
+          for (const listener of klineListenersRef.current) {
+            listener(event.payload);
+          }
+          break;
+        case 'exchange:status':
+          setExchangeHealth(event.payload);
           break;
         case 'market:created':
           setMarkets((prev) => {
@@ -183,9 +224,35 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
         void refreshAll();
       },
     );
+    wsClientRef.current = wsClient;
     wsClient.connect();
-    return () => wsClient.disconnect();
+    return () => {
+      wsClient.disconnect();
+      wsClientRef.current = null;
+    };
   }, [refreshAll]);
+
+  const subscribeKlineUpdates = useCallback(
+    (listener: (update: ExchangeKlineUpdate) => void) => {
+      klineListenersRef.current.add(listener);
+      return () => {
+        klineListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const requestKlineStream = useCallback(
+    (assetSymbol: Exclude<AssetSymbol, 'EVENT'>, timeframe: Timeframe) => {
+      wsClientRef.current?.send({
+        type: 'subscribe:kline',
+        assetSymbol,
+        timeframe,
+      });
+      void pulseApi.subscribeKlineStream(assetSymbol, timeframe).catch(() => {});
+    },
+    [],
+  );
 
   const authenticateConnectedWallet = useCallback(async () => {
     if (!wallet.publicKey) {
@@ -229,7 +296,6 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
   const authenticateEphemeralDevnetKeypair = useCallback(async () => {
     setAuthenticating(true);
     try {
-      // Ephemeral Devnet keypair held only in memory for preview/testing without browser extension
       const keypair = nacl.sign.keyPair();
       const walletAddress = bs58.encode(keypair.publicKey);
       const challenge = await pulseApi.issueNonce(walletAddress);
@@ -299,6 +365,7 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
     markets,
     prices,
     stats,
+    exchangeHealth,
     activities,
     loading,
     error,
@@ -319,6 +386,8 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
     updatePreferences,
     refreshDevnetBalance,
     retryOracle,
+    subscribeKlineUpdates,
+    requestKlineStream,
   };
 
   return <PulseContext.Provider value={value}>{children}</PulseContext.Provider>;

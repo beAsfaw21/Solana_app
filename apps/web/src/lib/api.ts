@@ -1,12 +1,17 @@
 import type {
   ActivityEvent,
   AssetSymbol,
+  ExchangeDataSource,
+  ExchangeTicker24h,
+  ExchangeWSHealth,
   Market,
+  OHLCVCandle,
   OracleHealth,
   PlatformStats,
   Position,
   PredictionSide,
   PricePoint,
+  Timeframe,
   UserPreferences,
   UserProfile,
 } from '@pulse/shared';
@@ -45,7 +50,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const pulseApi = {
   getStats: () =>
-    request<{ stats: PlatformStats; prices: Record<string, PricePoint> }>('/api/stats'),
+    request<{
+      stats: PlatformStats;
+      prices: Record<string, PricePoint>;
+      exchangeWs?: ExchangeWSHealth | null;
+    }>('/api/stats'),
 
   retryOracle: () =>
     request<{ oracleHealth: OracleHealth; prices: Record<string, PricePoint> }>('/api/oracle/retry', {
@@ -74,6 +83,45 @@ export const pulseApi = {
       latest: PricePoint;
       history: Array<{ time: number; price: number; confidence: number }>;
     }>(`/api/prices/${encodeURIComponent(asset)}/history`),
+
+  getMarketDataCandles: (
+    asset: Exclude<AssetSymbol, 'EVENT'>,
+    timeframe: Timeframe,
+    limit = 300,
+  ) =>
+    request<{
+      asset: Exclude<AssetSymbol, 'EVENT'>;
+      pair: string;
+      timeframe: Timeframe;
+      candles: OHLCVCandle[];
+      ticker24h: ExchangeTicker24h;
+      source: ExchangeDataSource;
+      isLive: boolean;
+      fetchedAt: number;
+      exchangeWs: ExchangeWSHealth;
+    }>(
+      `/api/market-data/${encodeURIComponent(asset)}/candles?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`,
+    ),
+
+  getMarketDataTicker: (asset: Exclude<AssetSymbol, 'EVENT'>) =>
+    request<{
+      ticker24h: ExchangeTicker24h;
+      exchangeWs: ExchangeWSHealth;
+    }>(`/api/market-data/${encodeURIComponent(asset)}/ticker`),
+
+  subscribeKlineStream: (
+    assetSymbol: Exclude<AssetSymbol, 'EVENT'>,
+    timeframe: Timeframe,
+  ) =>
+    request<{
+      subscribed: boolean;
+      assetSymbol: Exclude<AssetSymbol, 'EVENT'>;
+      timeframe: Timeframe;
+      exchangeWs: ExchangeWSHealth;
+    }>('/api/market-data/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ assetSymbol, timeframe }),
+    }),
 
   createMarket: (payload: {
     question: string;

@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
+  CandlestickChart,
   Compass,
   LayoutDashboard,
   User,
@@ -13,6 +14,7 @@ import { formatCredits, shortenAddress } from '@/lib/utils';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/terminal', label: 'Trading Terminal', icon: CandlestickChart, end: false },
   { to: '/discover', label: 'Discover', icon: Compass, end: false },
   { to: '/markets', label: 'Markets', icon: BarChart3, end: false },
   { to: '/portfolio', label: 'Portfolio', icon: Wallet, end: false },

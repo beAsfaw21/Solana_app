@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { AuthService } from './services/authService.js';
+import { ExchangeMarketDataService } from './services/exchangeMarketData.js';
 import { HttpError, MarketEngine } from './services/marketEngine.js';
 import { PythOracleService } from './services/pythOracle.js';
 import { createApiRouter } from './routes/api.js';
@@ -8,6 +9,7 @@ import { createApiRouter } from './routes/api.js';
 export interface PulseAppContext {
   app: express.Express;
   oracle: PythOracleService;
+  exchangeData: ExchangeMarketDataService;
   engine: MarketEngine;
   authService: AuthService;
 }
@@ -44,15 +46,17 @@ export function createPulseApp(options?: { startLoops?: boolean }): PulseAppCont
   app.use(express.json({ limit: '64kb' }));
 
   const oracle = new PythOracleService();
+  const exchangeData = new ExchangeMarketDataService();
   const engine = new MarketEngine(oracle);
   const authService = new AuthService();
 
   if (options?.startLoops !== false) {
     oracle.startPolling(2500);
+    exchangeData.start();
     engine.startScheduler(1000);
   }
 
-  app.use('/api', createApiRouter(engine, oracle, authService));
+  app.use('/api', createApiRouter(engine, oracle, authService, exchangeData));
 
   // Structured JSON error handler for /api/*
   app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -67,5 +71,5 @@ export function createPulseApp(options?: { startLoops?: boolean }): PulseAppCont
     res.status(500).json({ error: 'Internal server error' });
   });
 
-  return { app, oracle, engine, authService };
+  return { app, oracle, exchangeData, engine, authService };
 }

@@ -144,6 +144,43 @@ export interface ActivityEvent {
   timestamp: number; // Unix ms
 }
 
+export type Timeframe = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w';
+
+export type ChartType = 'candlestick' | 'line' | 'area';
+
+export type ExchangeDataSource = 'BINANCE_SPOT' | 'COINBASE_SPOT' | 'DEMO_FALLBACK';
+
+export interface OHLCVCandle {
+  time: number; // Unix seconds
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface ExchangeTicker24h {
+  assetSymbol: Exclude<AssetSymbol, 'EVENT'>;
+  pair: string;
+  lastPrice: number;
+  priceChange24h: number;
+  priceChangePercent24h: number;
+  high24h: number;
+  low24h: number;
+  volume24h: number;
+  quoteVolume24h: number;
+  updatedAt: number; // Unix ms
+  source: ExchangeDataSource;
+  isLive: boolean;
+}
+
+export interface ExchangeWSHealth {
+  connected: boolean;
+  provider: 'BINANCE_WS' | 'NONE';
+  lastTickAt: number | null;
+  lastError: string | null;
+}
+
 export interface PlatformStats {
   totalVolume: number;
   activeMarketsCount: number;
@@ -160,6 +197,7 @@ export type WSServerEvent =
         serverTime: number;
         prices: Record<string, PricePoint>;
         stats: PlatformStats;
+        exchangeHealth?: ExchangeWSHealth;
       };
     }
   | {
@@ -168,6 +206,21 @@ export type WSServerEvent =
         serverTime: number;
         prices: Record<string, PricePoint>;
       };
+    }
+  | {
+      type: 'exchange:kline';
+      payload: {
+        assetSymbol: Exclude<AssetSymbol, 'EVENT'>;
+        timeframe: Timeframe;
+        candle: OHLCVCandle;
+        ticker24h: ExchangeTicker24h | null;
+        source: ExchangeDataSource;
+        serverTime: number;
+      };
+    }
+  | {
+      type: 'exchange:status';
+      payload: ExchangeWSHealth;
     }
   | {
       type: 'market:created';

@@ -7,6 +7,7 @@ import { formatCredits, shortenAddress } from '@/lib/utils';
 
 function getBreadcrumbLabel(pathname: string): string {
   if (pathname === '/') return 'Dashboard';
+  if (pathname.startsWith('/terminal')) return 'Trading Terminal';
   if (pathname.startsWith('/discover')) return 'Discover Markets';
   if (pathname.startsWith('/markets/')) return 'Market Detail';
   if (pathname.startsWith('/markets')) return 'Markets Screener';

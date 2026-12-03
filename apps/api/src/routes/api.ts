@@ -1,15 +1,18 @@
-import { Router, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import {
   authNonceSchema,
   authVerifySchema,
   createMarketSchema,
   faucetSchema,
+  klineSubscribeSchema,
   participateSchema,
   preferencesSchema,
   PYTH_FEEDS,
   resolveMarketSchema,
+  type Timeframe,
 } from '../../../../packages/shared/src/index.js';
 import type { AuthService } from '../services/authService.js';
+import type { ExchangeMarketDataService } from '../services/exchangeMarketData.js';
 import { HttpError, type MarketEngine } from '../services/marketEngine.js';
 import type { PythOracleService } from '../services/pythOracle.js';
 import {
@@ -20,6 +23,8 @@ import {
   writeRateLimiter,
   type AuthenticatedRequest,
 } from '../middleware/security.js';
+
+const ALLOWED_TIMEFRAMES = new Set<Timeframe>(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']);
 
 function parseOrThrow<T>(schema: { safeParse: (d: unknown) => { success: boolean; data?: T; error?: { issues: Array<{ message: string }> } } }, data: unknown): T {
   const result = schema.safeParse(data);
@@ -34,6 +39,7 @@ export function createApiRouter(
   engine: MarketEngine,
   oracle: PythOracleService,
   authService: AuthService,
+  exchangeData?: ExchangeMarketDataService,
 ): Router {
   const router = Router();
 
@@ -44,6 +50,7 @@ export function createApiRouter(
       cluster: process.env.SOLANA_CLUSTER || 'devnet',
       serverTime: Date.now(),
       prices: oracle.getLatestSnapshot(),
+      exchangeWs: exchangeData?.getHealth() ?? null,
     });
   });
 
@@ -90,15 +97,20 @@ export function createApiRouter(
     res.json({
       stats: engine.getPlatformStats(),
       prices: oracle.getLatestSnapshot(),
+      exchangeWs: exchangeData?.getHealth() ?? null,
     });
   });
 
-  router.post('/oracle/retry', async (_req: Request, res: Response) => {
-    await oracle.fetchLatestFromHermes();
-    res.json({
-      oracleHealth: oracle.getOracleHealth(),
-      prices: oracle.getLatestSnapshot(),
-    });
+  router.post('/oracle/retry', async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      await oracle.fetchLatestFromHermes();
+      res.json({
+        oracleHealth: oracle.getOracleHealth(),
+        prices: oracle.getLatestSnapshot(),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get('/prices/:asset/history', (req: Request, res: Response) => {
@@ -111,6 +123,68 @@ export function createApiRouter(
       asset: typedAsset,
       latest: oracle.getPrice(typedAsset),
       history: oracle.getHistory(typedAsset),
+    });
+  });
+
+  // Exchange market-data endpoints (strictly separate from Pyth oracle settlement prices)
+  router.get('/market-data/:asset/candles', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!exchangeData) {
+        throw new HttpError(503, 'Exchange market data service unavailable');
+      }
+      const asset = String(req.params.asset || '').toUpperCase();
+      if (!(asset in PYTH_FEEDS)) {
+        throw new HttpError(400, 'Unsupported market-data asset symbol');
+      }
+      const rawTf = String(req.query.timeframe || '1m').toLowerCase() as Timeframe;
+      if (!ALLOWED_TIMEFRAMES.has(rawTf)) {
+        throw new HttpError(400, 'Unsupported timeframe');
+      }
+      const limit = Number(req.query.limit || 300);
+      const data = await exchangeData.getCandles(
+        asset as keyof typeof PYTH_FEEDS,
+        rawTf,
+        Number.isFinite(limit) ? limit : 300,
+      );
+      res.json({
+        ...data,
+        exchangeWs: exchangeData.getHealth(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/market-data/:asset/ticker', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!exchangeData) {
+        throw new HttpError(503, 'Exchange market data service unavailable');
+      }
+      const asset = String(req.params.asset || '').toUpperCase();
+      if (!(asset in PYTH_FEEDS)) {
+        throw new HttpError(400, 'Unsupported market-data asset symbol');
+      }
+      const ticker24h = await exchangeData.getTicker24h(asset as keyof typeof PYTH_FEEDS);
+      res.json({
+        ticker24h,
+        exchangeWs: exchangeData.getHealth(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/market-data/subscribe', (req: Request, res: Response) => {
+    if (!exchangeData) {
+      throw new HttpError(503, 'Exchange market data service unavailable');
+    }
+    const body = parseOrThrow(klineSubscribeSchema, req.body);
+    exchangeData.ensureKlineStream(body.assetSymbol, body.timeframe);
+    res.json({
+      subscribed: true,
+      assetSymbol: body.assetSymbol,
+      timeframe: body.timeframe,
+      exchangeWs: exchangeData.getHealth(),
     });
   });
 

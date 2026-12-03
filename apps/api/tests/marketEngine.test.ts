@@ -253,3 +253,77 @@ test('full Pulse backend lifecycle, auth, security guards, settlement, refunds, 
     server.close();
   }
 });
+
+test('exchange market-data REST candles across timeframes, validation, and live WS kline stream', async () => {
+  const { app, oracle, exchangeData, engine } = createPulseApp({ startLoops: false });
+  const server = http.createServer(app);
+  const wsHub = new PulseWebSocketHub(server, engine, oracle, exchangeData);
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // 1. Historical OHLCV candles for 1m and 15m must have matching interval deltas
+    const res1m = await fetch(`${baseUrl}/api/market-data/SOL/candles?timeframe=1m&limit=60`);
+    assert.equal(res1m.status, 200);
+    const data1m = (await res1m.json()) as {
+      timeframe: string;
+      candles: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>;
+      ticker24h: { high24h: number; low24h: number; volume24h: number };
+      source: string;
+    };
+    assert.equal(data1m.timeframe, '1m');
+    assert.ok(data1m.candles.length >= 30);
+    assert.equal(data1m.candles[1].time - data1m.candles[0].time, 60);
+    assert.ok(data1m.ticker24h.high24h >= data1m.ticker24h.low24h);
+
+    const res15m = await fetch(`${baseUrl}/api/market-data/SOL/candles?timeframe=15m&limit=60`);
+    assert.equal(res15m.status, 200);
+    const data15m = (await res15m.json()) as {
+      timeframe: string;
+      candles: Array<{ time: number }>;
+    };
+    assert.equal(data15m.timeframe, '15m');
+    assert.ok(data15m.candles.length >= 30);
+    assert.equal(data15m.candles[1].time - data15m.candles[0].time, 900);
+
+    // 2. Reject invalid timeframe / asset
+    const badTf = await fetch(`${baseUrl}/api/market-data/SOL/candles?timeframe=2m`);
+    assert.equal(badTf.status, 400);
+    const badAsset = await fetch(`${baseUrl}/api/market-data/INVALID/candles?timeframe=1m`);
+    assert.equal(badAsset.status, 400);
+
+    // 3. Subscribe stream endpoint & live Binance WebSocket broadcast
+    exchangeData.start();
+    const subRes = await fetch(`${baseUrl}/api/market-data/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assetSymbol: 'SOL', timeframe: '1m' }),
+    });
+    assert.equal(subRes.status, 200);
+
+    const ws = new WebSocket(`ws://127.0.0.1:${address.port}/ws`);
+    const gotKline = await new Promise<boolean>((resolve) => {
+      const timeout = setTimeout(() => resolve(false), 6000);
+      ws.on('message', (raw) => {
+        const parsed = JSON.parse(raw.toString()) as {
+          type: string;
+          payload?: { assetSymbol?: string; candle?: { close?: number } };
+        };
+        if (parsed.type === 'exchange:kline' && parsed.payload?.candle?.close) {
+          clearTimeout(timeout);
+          resolve(true);
+        }
+      });
+    });
+    assert.equal(gotKline, true, 'Expected live exchange:kline WebSocket broadcast from Binance');
+    ws.close();
+  } finally {
+    exchangeData.stop();
+    wsHub.close();
+    server.closeAllConnections?.();
+    server.close();
+  }
+});

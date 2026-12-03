@@ -10,6 +10,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { WalletAuthModal } from '@/components/layout/WalletAuthModal';
 import { DashboardPage } from '@/pages/DashboardPage';
+import { TerminalPage } from '@/pages/TerminalPage';
 import { DiscoverPage } from '@/pages/DiscoverPage';
 import { MarketsPage } from '@/pages/MarketsPage';
 import { MarketDetailPage } from '@/pages/MarketDetailPage';
@@ -46,6 +47,8 @@ export function App() {
                   <main className="flex-1">
                     <Routes>
                       <Route path="/" element={<DashboardPage />} />
+                      <Route path="/terminal" element={<TerminalPage />} />
+                      <Route path="/terminal/:asset" element={<TerminalPage />} />
                       <Route path="/discover" element={<DiscoverPage />} />
                       <Route path="/markets" element={<MarketsPage />} />
                       <Route path="/markets/:id" element={<MarketDetailPage />} />

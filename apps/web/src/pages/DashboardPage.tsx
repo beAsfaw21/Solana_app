@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Compass, Search, Wallet } from 'lucide-react';
+import { ArrowRight, CandlestickChart, Compass, Search, Wallet } from 'lucide-react';
 import {
   calculateImpliedProbabilities,
   PYTH_FEED_LIST,
+  type AssetSymbol,
   type MarketCategory,
 } from '@pulse/shared';
 import { AssetIcon } from '@/components/ui/AssetIcon';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TradingTerminalChart } from '@/components/charts/TradingTerminalChart';
 import { MarketCard } from '@/components/markets/MarketCard';
 import { CreateMarketDialog } from '@/components/markets/CreateMarketDialog';
 import { usePulse } from '@/contexts/PulseContext';
@@ -39,6 +41,7 @@ export function DashboardPage() {
 
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'ALL' | MarketCategory>('ALL');
+  const [terminalAsset, setTerminalAsset] = useState<Exclude<AssetSymbol, 'EVENT'>>('SOL');
 
   const compact = Boolean(profile?.preferences.compactMode);
   const activeUserPositions = useMemo(
@@ -59,6 +62,14 @@ export function DashboardPage() {
       null
     );
   }, [openMarkets, markets]);
+
+  const terminalMarket = useMemo(() => {
+    return (
+      openMarkets.find((m) => m.assetSymbol === terminalAsset) ??
+      markets.find((m) => m.assetSymbol === terminalAsset) ??
+      featuredMarket
+    );
+  }, [openMarkets, markets, terminalAsset, featuredMarket]);
 
   const filteredTrending = useMemo(() => {
     return markets
@@ -128,6 +139,12 @@ export function DashboardPage() {
               Connect Wallet
             </Button>
           )}
+          <Button asChild variant="secondary" size="sm">
+            <Link to={`/terminal/${terminalAsset}`}>
+              <CandlestickChart className="h-4 w-4" />
+              Trading Terminal
+            </Link>
+          </Button>
           <Button asChild variant="outline" size="sm">
             <Link to="/discover">
               <Compass className="h-4 w-4" />
@@ -169,6 +186,61 @@ export function DashboardPage() {
           <span className="text-xs text-[#8993A8]">Protocol entries recorded</span>
         </Card>
       </section>
+
+      {/* Live TradingView Lightweight Charts Terminal */}
+      {terminalMarket && terminalMarket.assetSymbol !== 'EVENT' && (
+        <section className="rounded-xl border border-white/[0.08] bg-[#111827] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs text-[#8993A8]">
+                <CandlestickChart className="h-3.5 w-3.5 text-[#8B7CFF]" />
+                <span>Live Market Chart</span>
+                <span aria-hidden="true">·</span>
+                <span>{terminalMarket.question}</span>
+              </div>
+              <h2 className="font-display text-lg sm:text-xl font-semibold text-[#F5F7FF]">
+                {terminalAsset}/USDT Trading Terminal
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="inline-flex items-center gap-1 rounded-lg bg-[#080B14] p-1 border border-white/[0.06]"
+                role="group"
+                aria-label="Terminal asset pair"
+              >
+                {PYTH_FEED_LIST.map((feed) => (
+                  <button
+                    key={feed.symbol}
+                    type="button"
+                    onClick={() => setTerminalAsset(feed.symbol)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-mono font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      terminalAsset === feed.symbol
+                        ? 'bg-[#182235] text-[#F5F7FF]'
+                        : 'text-[#8993A8] hover:text-[#F5F7FF]'
+                    }`}
+                  >
+                    {feed.symbol}
+                  </button>
+                ))}
+              </div>
+
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/markets/${terminalMarket.id}`}>
+                  Trade Round
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
+            </div>
+          </div>
+
+          <TradingTerminalChart
+            market={terminalMarket}
+            liveOraclePrice={prices[terminalAsset] ?? null}
+            wsConnected={wsState === 'connected'}
+          />
+        </section>
+      )}
 
       {/* Featured Market + Popular Crypto Assets */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -283,7 +355,7 @@ export function DashboardPage() {
               return (
                 <Link
                   key={feed.symbol}
-                  to={`/markets?asset=${feed.symbol}`}
+                  to={`/terminal/${feed.symbol}`}
                   className="flex items-center justify-between py-3 px-2 -mx-2 rounded-lg hover:bg-white/[0.03] transition-colors"
                 >
                   <div className="flex items-center gap-3">

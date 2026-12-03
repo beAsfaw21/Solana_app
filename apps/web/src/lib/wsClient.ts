@@ -77,6 +77,12 @@ export class PulseWSClient {
     }, delayMs);
   }
 
+  public send(payload: unknown): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    }
+  }
+
   public disconnect(): void {
     this.closedManually = true;
     if (this.reconnectTimer !== null) {

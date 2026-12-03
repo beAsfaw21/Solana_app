@@ -55,3 +55,8 @@ export const preferencesSchema = z.object({
 export const faucetSchema = z.object({
   amount: z.number().min(10).max(5_000).default(1000),
 });
+
+export const klineSubscribeSchema = z.object({
+  assetSymbol: z.enum(['SOL', 'BTC', 'ETH', 'JUP']),
+  timeframe: z.enum(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']),
+});

@@ -90,16 +90,6 @@ export function MarketDetailPage() {
       ? liveMarket.closePrice
       : liveSpot?.price ?? null;
 
-  const priceDelta =
-    effectiveSpotPrice !== null && liveMarket.openPrice !== null && liveMarket.openPrice > 0
-      ? effectiveSpotPrice - liveMarket.openPrice
-      : null;
-
-  const priceDeltaPct =
-    priceDelta !== null && liveMarket.openPrice
-      ? (priceDelta / liveMarket.openPrice) * 100
-      : null;
-
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 space-y-6 pulse-page-enter">
       {/* Top Breadcrumb + Metadata */}
@@ -183,78 +173,54 @@ export function MarketDetailPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Chart + Rules + Activity */}
-        <div className="lg:col-span-8 space-y-6">
-          <Card className="p-6 space-y-5">
-            <div className="flex items-start gap-3.5">
-              <AssetIcon asset={liveMarket.assetSymbol} size="lg" />
-              <div className="space-y-1.5 min-w-0">
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F5F7FF] leading-tight">
-                  {liveMarket.question}
-                </h1>
-                <p className="text-sm text-[#8993A8]">{liveMarket.description}</p>
-              </div>
-            </div>
-
-            {/* Key Market Telemetry Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-              <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                <span className="text-xs text-[#8993A8] block">Reference Price</span>
-                <span className="font-mono text-base font-semibold text-[#F5F7FF] tabular-nums">
-                  {liveMarket.assetSymbol === 'EVENT'
-                    ? 'Binary Threshold'
-                    : formatPrice(liveMarket.openPrice, liveMarket.assetSymbol)}
-                </span>
-              </div>
-
-              <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                <span className="text-xs text-[#8993A8] block">
-                  {liveMarket.status === 'RESOLVED' ? 'Settled Price' : 'Oracle Spot'}
-                </span>
-                <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
-                  <span
-                    className={`text-base font-semibold ${
-                      priceDelta !== null && priceDelta < 0 ? 'text-[#FF5C70]' : 'text-[#20C997]'
-                    }`}
-                  >
-                    {effectiveSpotPrice !== null
-                      ? formatPrice(effectiveSpotPrice, liveMarket.assetSymbol)
-                      : 'Consensus'}
-                  </span>
-                  {priceDeltaPct !== null && (
-                    <span
-                      className={`text-[11px] ${
-                        priceDeltaPct >= 0 ? 'text-[#20C997]' : 'text-[#FF5C70]'
-                      }`}
-                    >
-                      {priceDeltaPct >= 0 ? '+' : ''}
-                      {priceDeltaPct.toFixed(2)}%
-                    </span>
-                  )}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left: Question + Trading Terminal Chart + Rules/Activity */}
+        <div className="lg:col-span-8 xl:col-span-8 space-y-5">
+          <Card className="p-4 sm:p-5 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3 min-w-0">
+                <AssetIcon asset={liveMarket.assetSymbol} size="lg" />
+                <div className="space-y-1 min-w-0">
+                  <h1 className="font-display text-xl sm:text-2xl font-bold text-[#F5F7FF] leading-tight">
+                    {liveMarket.question}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-[#8993A8]">{liveMarket.description}</p>
                 </div>
               </div>
-
-              <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                <span className="text-xs text-[#8993A8] block">
-                  {liveMarket.status === 'OPEN' ? 'Closes In' : 'Outcome'}
-                </span>
-                <span className="font-mono text-base font-semibold text-[#F5F7FF] tabular-nums">
-                  {liveMarket.status === 'OPEN'
-                    ? formatCountdown(liveMarket.closesAt, serverNow)
-                    : liveMarket.outcome
-                      ? liveMarket.outcome
-                      : liveMarket.status}
-                </span>
-              </div>
-
-              <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
-                <span className="text-xs text-[#8993A8] block">Total Pool Volume</span>
-                <span className="font-mono text-base font-semibold text-[#8B7CFF] tabular-nums">
-                  {formatCredits(liveMarket.upPoolTotal + liveMarket.downPoolTotal)} Cr
-                </span>
-              </div>
             </div>
+
+            {liveMarket.assetSymbol === 'EVENT' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
+                  <span className="text-xs text-[#8993A8] block">Resolution Type</span>
+                  <span className="font-mono text-sm font-semibold text-[#F5F7FF]">
+                    Binary Event
+                  </span>
+                </div>
+                <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
+                  <span className="text-xs text-[#8993A8] block">Oracle Basis</span>
+                  <span className="font-mono text-sm font-semibold text-[#20C997]">
+                    {effectiveSpotPrice !== null ? 'Verified' : 'Consensus'}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
+                  <span className="text-xs text-[#8993A8] block">
+                    {liveMarket.status === 'OPEN' ? 'Closes In' : 'Outcome'}
+                  </span>
+                  <span className="font-mono text-sm font-semibold text-[#F5F7FF] tabular-nums">
+                    {liveMarket.status === 'OPEN'
+                      ? formatCountdown(liveMarket.closesAt, serverNow)
+                      : liveMarket.outcome ?? liveMarket.status}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-[#080B14] border border-white/[0.06] p-3">
+                  <span className="text-xs text-[#8993A8] block">Total Pool Volume</span>
+                  <span className="font-mono text-sm font-semibold text-[#8B7CFF] tabular-nums">
+                    {formatCredits(liveMarket.upPoolTotal + liveMarket.downPoolTotal)} Cr
+                  </span>
+                </div>
+              </div>
+            )}
 
             <PriceTerminalChart
               market={liveMarket}

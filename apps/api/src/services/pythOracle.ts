@@ -23,10 +23,10 @@ interface HermesResponse {
 }
 
 const DEFAULT_BASELINES: Record<CryptoAsset, number> = {
-  SOL: 184.5,
-  BTC: 96400.0,
-  ETH: 3420.0,
-  JUP: 1.18,
+  SOL: 67.4,
+  BTC: 59750.0,
+  ETH: 1650.0,
+  JUP: 0.222,
 };
 
 export class PythOracleService {

@@ -12,9 +12,9 @@ const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
 async function main() {
-  const { app, oracle, engine } = createPulseApp({ startLoops: true });
+  const { app, oracle, exchangeData, engine } = createPulseApp({ startLoops: true });
   const httpServer = http.createServer(app);
-  const wsHub = new PulseWebSocketHub(httpServer, engine, oracle);
+  const wsHub = new PulseWebSocketHub(httpServer, engine, oracle, exchangeData);
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -43,6 +43,7 @@ async function main() {
   const shutdown = () => {
     engine.stopScheduler();
     oracle.stopPolling();
+    exchangeData.stop();
     wsHub.close();
     httpServer.close(() => process.exit(0));
   };
